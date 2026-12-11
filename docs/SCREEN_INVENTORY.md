@@ -46,3 +46,18 @@ Reuse common shell, screen header, filters, data rows, side inspector, empty/err
 | Shared state patterns | [Loading, empty, unavailable, restricted](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=6-113) |
 
 **Screen spec work**: see `docs/screens/QB-XX.md`; these remain proposed and are not code implementation evidence.
+
+
+## Planned V3 authoring screens
+
+| ID | Screen | Proposed route | Work package | Design status |
+|---|---|---|---|---|
+| QB-13 | Source Manager | `/design/sources` | V3-003 | PLANNED — Figma pending |
+| QB-14 | Databricks Designer | `/design/databricks` | V3-003 / V3-004 | PLANNED — Figma pending |
+| QB-15 | Field Mapping Studio | `/design/mappings` | V3-004 / V3-008 | PLANNED — Figma pending |
+| QB-16 | Application Designer | `/design/applications` | V3-006 | PLANNED — Figma pending |
+| QB-17 | Application Database | `/design/application-database` | V3-007 | PLANNED — Figma pending |
+| QB-18 | Relationship Designer | `/design/relationships` | V3-005 / V3-006 | PLANNED — Figma pending |
+| QB-19 | Interface Designer | `/design/interfaces` | V3-008 | PLANNED — Figma pending |
+
+Separate authoring from exploration; QB-13–19 each has a draft spec in `docs/screens/`. Existing QB-01–12 remain valid. No new Figma frames or actual UI implementation yet; complete design gate and manual updates in relevant feature PR.

@@ -28,3 +28,13 @@ Flask is grandfathered; rewrite requires a separately approved architectural dec
 ## Design and delivery status
 Figma draft created 2026-11-12: https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5
 Design/CI/application implementation and user acceptance are separate gates; Figma designs are proposals and do not change deployed screens.
+
+
+## V3 architecture direction (2026-12-11)
+
+The agreed future product direction is documented in [V3 development roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). It supersedes the rigid two-kind derived-layer assumption for future V3 development, not the current runtime. Preserve source metadata, shared Databricks identity, inherited relationship candidates with optional warehouse-specific joins, and independent consumer-specific query relationships. Each application has consumption, native database and interface sublevels. Keep native application objects distinguishable from original source objects, but reference them as downstream producers when required. Technical field identity and UI labels are separate; lineage and joins are separate. The current Flask stack remains the baseline; PostgreSQL is available as a candidate and requires a storage ADR, migration rehearsal and rollback before selection or cutover. No production migration or framework rewrite is approved by this planning change.
+
+
+## V3 authoring UX and CI decision
+
+Dedicated authoring screens QB-13–19 make scope selection, table/field creation, field inclusion, aliases, mappings and joins explicit. Prefer simple grid/wizard workflows with advanced drawers and atomic previews, not a single large Admin form. Keep source names, consumer aliases and interface labels separate; no external DDL, no guessed committed links. Implement screen work alongside corresponding V3 metadata features. ForgeBridge is the alternative exact-SHA independent CI gate during hosted Actions billing blockage, subject to approved test plan, equivalent coverage, signed receipt and current-head status verification.
