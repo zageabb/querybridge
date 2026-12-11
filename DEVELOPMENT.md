@@ -618,7 +618,7 @@ Safety: No guessed mappings. Canvas export respects local placement, visible fie
 
 ## QueryBridge V3.0 programme — 2026-12-11
 
-Status: PLANNED. Architecture direction agreed; implementation not started. Canonical plan: [V3 development roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). Target version tags are not released tags. Existing DEV items and their historical evidence remain intact.
+Status: IN PROGRESS. Architecture direction agreed; V3-001 in progress. Canonical plan: [V3 development roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). Target version tags are not released tags. Existing DEV items and their historical evidence remain intact.
 
 | ID | Target | Work package | Status | Depends on |
 |---|---|---|---|---|
@@ -655,3 +655,12 @@ Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: feature/v3-
 - Tests added: four synthetic cases. Exact-head CI pending; no live metadata inspection, PostgreSQL test or migration performed.
 - No runtime/UI change, so no user manual UI update or browser QA required for this increment. Shared capability review and Figma frame gate before screen implementation; no third-party dependency added.
 - Next: run baseline against consistent local copy; compare SQLite and disposable PostgreSQL under proposed workload, record actual evidence and approve engine before V3-002. No release tag yet.
+
+
+### V3-001 — synthetic storage comparison
+
+Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: feature/v3-001-storage-benchmark. Depends on PR #27 merged 427371a7b5e369cb2a8b7548585da791474a5d08; exact accepted head 3011aad828c08e7a8dbf0e0b6197f7220b7db66f had ForgeBridge success 2026-12-11 21:23:17 UTC, Python and UDA checks green. Individual test counts unavailable. No parallel migration/UI work. Target main; exact-head green CI and separate acceptance before merge.
+
+- Adds scripts/v3_storage_benchmark.py, four synthetic regression tests and docs/V3_STORAGE_BENCHMARK.md. Uses isolated SQLite WAL and opt-in disposable PostgreSQL via optional psycopg. Same synthetic fixture and workload, latency metrics, expected-row validation, revision reconciliation and stale update rejection, integrity and count/hash checks. No runtime dependency change.
+- Full-size SQLite and PostgreSQL benchmark execution pending; optional PostgreSQL driver/test server and restricted role require local operator setup. Backup/restore, actual migration, simultaneous same-row contention and production authorization are separate gates. No permanent backend choice or release tag. New exact-head CI pending. No UI/service change or live DB access.
+- Next: run benchmark and baseline locally, record actual evidence; choose engine and advance to V3-002 only after decision.

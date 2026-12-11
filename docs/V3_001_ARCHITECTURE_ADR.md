@@ -68,3 +68,8 @@ Targets are proposed, not measured results or service guarantees. Record host, e
 ## Evidence and outstanding gates
 
 PR #26 merged 8bdcfcfe24d4be9de2b98c247d6dfd8a9137d8e7 from accepted head 91597488a50f755b4f63c6938ee6d35835c6f885. ForgeBridge status success 2026-12-11 18:29:24 UTC, hosted Python/UDA checks also passed; per-test counts not available from status. New CI image dependencies confirmed by successful status; full hosted smoke parity and Python 3.11 parity not independently verified. This increment adds read-only baseline inventory and synthetic regression tests; no runtime changes. V3-001 remains IN PROGRESS until baseline test results, comparison and decision are recorded. See V3_BASELINE_RUNBOOK.md. No tag or production change.
+
+
+## Synthetic benchmark implementation
+
+[Storage benchmark runbook](V3_STORAGE_BENCHMARK.md) defines the executable common workload, fixture, safety boundaries and limitations. This measures indexed browse, bounded lineage and relationship queries, revision-based writes under one/four editors plus four readers. It does not yet measure production query plans, actual migration/restore or simultaneous same-row edit contention. No performance results or engine choice are claimed until independent local runs. The PostgreSQL driver is optional and benchmark-only; no change to existing runtime requirements.
