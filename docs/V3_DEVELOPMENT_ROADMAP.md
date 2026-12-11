@@ -50,3 +50,24 @@ Two source systems use identical table names without collision. SAP-like header/
 ## Release and workflow rules
 
 Use focused branches feature/v3-XXX-..., evidence ledger entries and green CI before merge. Tags above are intended milestones, not created yet. Create immutable tags only on accepted milestone commits; verify existing tag namespace before publishing. Separate product version from snapshot schema format and database migration version. Retain legacy main behaviour until reviewed migration/cutover; no live DB, service or UDA changes in the planning PR. All UI changes follow QB screen specs and update user manual. Independent test counts, failures and exact SHA should be recorded in DEVELOPMENT.md; no COMPLETE based on prose alone.
+
+
+## V3 dedicated metadata-maintenance screens
+
+The screens are part of the implementation increments, not deferred to the final visual redesign. Add shared design shell and field picker as V3-003/004 progress. Keep QB-02 Explorer and QB-03 Map for inspection; QB-09 Administration for policy/audit. Use the following screen specifications; routes and frame IDs are proposed/pending.
+
+| Screen | Purpose | Route (proposed) | Work package | Design |
+|---|---|---|---|---|
+| QB-13 | Source Manager | `/design/sources` | V3-003 | PLANNED — Figma pending |
+| QB-14 | Databricks Designer | `/design/databricks` | V3-003 / V3-004 | PLANNED — Figma pending |
+| QB-15 | Field Mapping Studio | `/design/mappings` | V3-004 / V3-008 | PLANNED — Figma pending |
+| QB-16 | Application Designer | `/design/applications` | V3-006 | PLANNED — Figma pending |
+| QB-17 | Application Database | `/design/application-database` | V3-007 | PLANNED — Figma pending |
+| QB-18 | Relationship Designer | `/design/relationships` | V3-005 / V3-006 | PLANNED — Figma pending |
+| QB-19 | Interface Designer | `/design/interfaces` | V3-008 | PLANNED — Figma pending |
+
+Every screen uses context-first selection (source/warehouse/app, namespace, object), search, explicit field checkboxes, inline technical aliases and a simple preview/validate/save flow. Advanced drawers expose transformations, multi-input mappings, predicate groups, cardinality, filters, provenance and verification. Preserve upstream names and stable IDs; distinguish technical rename vs consumption alias vs UI label. Bulk import/mapping may suggest exact-name matches but never commits them silently; detect conflicts and show affected downstream consumers. Large dictionaries use server-side search/pagination and virtualized or bounded rows, with explicit selected-visible vs all matching semantics. Read-only users cannot edit; authorized changes transactional, audited, revision checked, and preview destructive impacts. No data source DDL or business-data writes. Keep manual forms and keyboard alternatives to graphical operations.
+
+## ForgeBridge independent CI route
+
+Hosted Actions billing is reported blocked; use ForgeBridge as the primary independent exact-head validation route for V3 when hosted CI cannot run. Keep GitHub Actions workflows for future compatibility, but do not wait indefinitely for unavailable hosted jobs. V3-001 includes repository registration, reviewed isolated test plan, discovery/reporter enablement by operator, and parity evidence. Existing workflow coverage: Python 3.12 dependency install, app compile, Node syntax checks for admin.js/sap-links.js/schema-diagram.js/schema-map.js/layer-explorer.js, Node schema diagram test, Graphviz runtime, full pytest suite and Flask/database smoke assertions; UDA subpath tests also run under Python 3.11. Extract reusable smoke entrypoint in a focused PR if needed; approved runner commands must not be controlled by unreviewed PR code. Use disposable checkout and test DB, approved image with Python/Node/Graphviz/dependencies, no production credentials or DB access. If PostgreSQL selected, add disposable test DB, migration/restore and isolation tests. Capture exact SHA, plan digest, counts, failures and signed receipt; verify current PR head and actual `forgebridge/local-tests` status before merge. A missing, stale, failed, incomplete or infrastructure-error result is not green; respect branch protection and do not synthesize hosted status. Local runner access/configuration must be verified separately; documentation does not register or queue the repository.

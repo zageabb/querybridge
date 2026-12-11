@@ -639,3 +639,8 @@ Status: PLANNED. Architecture direction agreed; implementation not started. Cano
 | V3-015 | 3.0.0 | Accepted production release | PLANNED | 014 |
 
 Next work: V3-001. PostgreSQL is available in principle; evaluate it against SQLite rather than mandate a database switch. No connection parameters, production access, migration or service changes are authorized by the plan. Every active item must acquire owner/branch/dependency/parallel-work/integration fields, relevant tests, CI, merge SHA and external acceptance evidence as work proceeds. Preserve existing metadata and use synthetic examples in public GitHub. Do not tag a milestone before acceptance gates pass.
+
+
+### V3 screen and CI delivery addendum (2026-12-11)
+
+Status: PLANNED. User requested dedicated table/field/relationship authoring screens with straightforward workflows and powerful advanced controls. See `docs/screens/QB-13.md` through `QB-19.md` and [roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). Screen design is an acceptance gate in V3-003 through 008, not just V3-011; shared editor components are reused. Existing design specs remain. V3-001 also includes ForgeBridge exact-SHA validation setup and parity with hosted workflows because user reports hosted billing blocked. No runner registration, execution, Figma frame creation or screen implementation verified by this documentation. Record plan, receipt, test counts and current-head status before each merge.
