@@ -622,7 +622,7 @@ Status: PLANNED. Architecture direction agreed; implementation not started. Cano
 
 | ID | Target | Work package | Status | Depends on |
 |---|---|---|---|---|
-| V3-001 | alpha.1 | Architecture ADR, SQLite/PostgreSQL evaluation, baseline | PLANNED | — |
+| V3-001 | alpha.1 | Architecture ADR, SQLite/PostgreSQL evaluation, baseline | IN PROGRESS | — |
 | V3-002 | alpha.1 | Stable identity and safe migration foundation | PLANNED | 001 |
 | V3-003 | alpha.2 | Source dictionary and shared Databricks objects | PLANNED | 002 |
 | V3-004 | alpha.2 | Flexible validated field lineage | PLANNED | 003 |
@@ -644,3 +644,14 @@ Next work: V3-001. PostgreSQL is available in principle; evaluate it against SQL
 ### V3 screen and CI delivery addendum (2026-12-11)
 
 Status: PLANNED. User requested dedicated table/field/relationship authoring screens with straightforward workflows and powerful advanced controls. See `docs/screens/QB-13.md` through `QB-19.md` and [roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). Screen design is an acceptance gate in V3-003 through 008, not just V3-011; shared editor components are reused. Existing design specs remain. V3-001 also includes ForgeBridge exact-SHA validation setup and parity with hosted workflows because user reports hosted billing blocked. No runner registration, execution, Figma frame creation or screen implementation verified by this documentation. Record plan, receipt, test counts and current-head status before each merge.
+
+
+### V3-001 — architecture and safe baseline inventory
+
+Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: feature/v3-001-architecture-baseline. Depends on merged PR #26; no parallel migration or UI changes. Integration: target main, no automatic merge. PR #26 merged 8bdcfcfe24d4be9de2b98c247d6dfd8a9137d8e7; exact accepted head 91597488a50f755b4f63c6938ee6d35835c6f885 had ForgeBridge success (18:29:24 UTC), Python and UDA checks green. Individual ForgeBridge counts unavailable; no full hosted smoke parity or Python 3.11 local parity verified.
+
+- Proposed logical entities, scoped identity, lineage, join ownership and storage/rollback ADR: docs/V3_001_ARCHITECTURE_ADR.md.
+- Count-only read-only baseline CLI and synthetic tests: scripts/v3_baseline_inventory.py, tests/test_v3_baseline_inventory.py; docs/V3_BASELINE_RUNBOOK.md.
+- Tests added: four synthetic cases. Exact-head CI pending; no live metadata inspection, PostgreSQL test or migration performed.
+- No runtime/UI change, so no user manual UI update or browser QA required for this increment. Shared capability review and Figma frame gate before screen implementation; no third-party dependency added.
+- Next: run baseline against consistent local copy; compare SQLite and disposable PostgreSQL under proposed workload, record actual evidence and approve engine before V3-002. No release tag yet.

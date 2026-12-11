@@ -38,3 +38,8 @@ The agreed future product direction is documented in [V3 development roadmap](do
 ## V3 authoring UX and CI decision
 
 Dedicated authoring screens QB-13–19 make scope selection, table/field creation, field inclusion, aliases, mappings and joins explicit. Prefer simple grid/wizard workflows with advanced drawers and atomic previews, not a single large Admin form. Keep source names, consumer aliases and interface labels separate; no external DDL, no guessed committed links. Implement screen work alongside corresponding V3 metadata features. ForgeBridge is the alternative exact-SHA independent CI gate during hosted Actions billing blockage, subject to approved test plan, equivalent coverage, signed receipt and current-head status verification.
+
+
+## V3-001 proposed architecture ADR
+
+See [V3-001 architecture and persistence ADR](docs/V3_001_ARCHITECTURE_ADR.md). Stable model-scoped identity and shared warehouse references, scoped relationship policies, grouped predicates, lineage and interface binding separation are proposed. PostgreSQL is recommended conditionally for concurrent shared use, not yet selected. Existing Flask/SQLite runtime and read-only AI analysis are preserved; migration/restore evidence and owner approval required before switching. Count-only baseline CLI does not initialize or change the application database.
