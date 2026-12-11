@@ -614,3 +614,28 @@ Safety: No guessed mappings. Canvas export respects local placement, visible fie
 - **Next:** create per-screen QB-XX specs; approve common tokens and Figma frames; implement shared shell and screen updates in focused green-CI PRs with responsive/manual QA.
 
 **Design inventory update:** 12 desktop frames, 1 dark-mode frame, 3 mobile browser frames and 1 system-state reference frame. `docs/standards/` vendors the upstream v1.0 screen building/design/QA/component guidance; screen-frame links recorded in `docs/SCREEN_INVENTORY.md`.
+
+
+## QueryBridge V3.0 programme — 2026-12-11
+
+Status: PLANNED. Architecture direction agreed; implementation not started. Canonical plan: [V3 development roadmap](docs/V3_DEVELOPMENT_ROADMAP.md). Target version tags are not released tags. Existing DEV items and their historical evidence remain intact.
+
+| ID | Target | Work package | Status | Depends on |
+|---|---|---|---|---|
+| V3-001 | alpha.1 | Architecture ADR, SQLite/PostgreSQL evaluation, baseline | PLANNED | — |
+| V3-002 | alpha.1 | Stable identity and safe migration foundation | PLANNED | 001 |
+| V3-003 | alpha.2 | Source dictionary and shared Databricks objects | PLANNED | 002 |
+| V3-004 | alpha.2 | Flexible validated field lineage | PLANNED | 003 |
+| V3-005 | alpha.3 | Scoped joins, composite keys, inheritance and overrides | PLANNED | 003–004 |
+| V3-006 | alpha.4 | Application consumption and query context | PLANNED | 005 |
+| V3-007 | alpha.4 | Native application database and relationships | PLANNED | 006 |
+| V3-008 | alpha.5 | Interface fields and downstream application lineage | PLANNED | 007 |
+| V3-009 | beta.1 | Lossless snapshots and migration reconciliation | PLANNED | 008 |
+| V3-010 | beta.1 | Schema comparison and merge | PLANNED | 009 |
+| V3-011 | beta.2 | Explorer, schema maps, admin and export parity | PLANNED | 009 |
+| V3-012 | beta.2 | Scope-aware SQL generation and import | PLANNED | 005–009 |
+| V3-013 | beta.3 | AI grounding and golden queries | PLANNED | 009, 012 |
+| V3-014 | rc.1 | Independent acceptance and deployment rehearsal | PLANNED | 010–013 |
+| V3-015 | 3.0.0 | Accepted production release | PLANNED | 014 |
+
+Next work: V3-001. PostgreSQL is available in principle; evaluate it against SQLite rather than mandate a database switch. No connection parameters, production access, migration or service changes are authorized by the plan. Every active item must acquire owner/branch/dependency/parallel-work/integration fields, relevant tests, CI, merge SHA and external acceptance evidence as work proceeds. Preserve existing metadata and use synthetic examples in public GitHub. Do not tag a milestone before acceptance gates pass.
