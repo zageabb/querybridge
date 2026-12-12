@@ -4,7 +4,7 @@ import os
 import pytest
 
 from scripts.v3_storage_benchmark import (
-    benchmark, disposable_store, edges, expected_trace, latency, main,
+    BROWSE, BROWSE_BOUNDS, benchmark, disposable_store, edges, expected_trace, fixture, latency, main,
 )
 
 
@@ -55,3 +55,29 @@ def test_cli_small_sqlite(capsys):
     assert result["counts"]["qb_b_field"]==16
     assert result["fixture_preserved"]
     assert all(s["reconciled"] for s in result["scenarios"])
+
+
+def test_browse_literal_prefix_boundaries():
+    with disposable_store("sqlite") as store:
+        fixture(store, 2, 2, 1)
+        with store.connection() as conn:
+            names = ["field_", "field_zz", "field`", "fieldX", "Field_0", "field0"]
+            store.many(conn, "INSERT INTO qb_b_field(id,object_id,name) VALUES (?,?,?)",
+                       ((i+5,1,name) for i,name in enumerate(names)))
+            rows = store.execute(conn, BROWSE, (1,*BROWSE_BOUNDS)).fetchall()
+            assert [name for _,name in rows] == [
+                "field_", "field_00000001", "field_00000002", "field_zz"
+            ]
+
+
+def test_optional_postgresql_disposable_benchmark():
+    if os.environ.get("QB_BENCH_TEST_POSTGRESQL") != "1":
+        pytest.skip("Requires explicit disposable PostgreSQL environment")
+    with disposable_store("postgresql") as store:
+        result = benchmark(store, objects=8, fields_per_object=6, predicates=30,
+                           operations=2, repeats=1)
+        assert result["fixture_preserved"] and result["integrity_ok"]
+        assert result["browse_collation"] == "C"
+        assert all(s["reconciled"] and s["stale_revision_rejected"] for s in result["scenarios"])
+        assert all(not any(s["failures"].values()) for s in result["scenarios"])
+        assert all(s["latency"]["browse"]["count"] == 8 for s in result["scenarios"])

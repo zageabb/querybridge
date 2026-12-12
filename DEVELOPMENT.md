@@ -664,3 +664,22 @@ Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: feature/v3-
 - Adds scripts/v3_storage_benchmark.py, four synthetic regression tests and docs/V3_STORAGE_BENCHMARK.md. Uses isolated SQLite WAL and opt-in disposable PostgreSQL via optional psycopg. Same synthetic fixture and workload, latency metrics, expected-row validation, revision reconciliation and stale update rejection, integrity and count/hash checks. No runtime dependency change.
 - Full-size SQLite and PostgreSQL benchmark execution pending; optional PostgreSQL driver/test server and restricted role require local operator setup. Backup/restore, actual migration, simultaneous same-row contention and production authorization are separate gates. No permanent backend choice or release tag. New exact-head CI pending. No UI/service change or live DB access.
 - Next: run benchmark and baseline locally, record actual evidence; choose engine and advance to V3-002 only after decision.
+
+
+### V3-001 — first local comparison and portable browse correction
+
+Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: fix/v3-benchmark-portable-browse. Depends on merged PR #28 (166045cd82893a4dd5690bc8e23812009da3bbfa); accepted head ad1b61b2c4eb724195984bf3353ad2273ec9f3fe ForgeBridge success 2026-12-11 23:52:09 UTC; Python/UDA success. No migration/UI work. Operator supplied full-size synthetic workload results from Ubuntu; identical fixture hash 09051504c433d5cf7c62256220bbd93ebdca4e640d9ab8f6c294232635f98a3a for both. No independently collected raw logs or query result samples.
+
+| Metric | SQLite 3.37.2 | PostgreSQL 16.16 |
+|---|---:|---:|
+| load seconds | 0.912 | 8.860 |
+| 1 editor / 4 readers browse p95 ms | 12.837 | unavailable |
+| lineage p95 ms | 2.636 | 4.581 |
+| relationship p95 ms | 0.419 | 3.740 |
+| write p95 ms | 17.448 | 16.085 |
+| 4 editors / 4 readers browse p95 ms | 9.508 | unavailable |
+| lineage p95 ms | 1.648 | 7.143 |
+| relationship p95 ms | 0.349 | 5.921 |
+| write p95 ms | 25.439 | 22.074 |
+
+Both integrity and revision reconciliation passed; no busy/conflict/other errors. SQLite workload passed; PostgreSQL returned 240 incorrect results in each measured editor scenario, all browse reads. Investigated nonportable Unicode upper bound/collation. Corrected fixture column to explicit BINARY/C collation and ASCII bounds, added literal-prefix boundary test and opt-in PostgreSQL smoke test; pending exact-head CI and operator rerun on both engines. No engine decision, production changes or tag. Backup/restore and live baseline remain separate gates.
