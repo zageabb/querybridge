@@ -29,3 +29,8 @@ See [format-1 snapshot preflight](V3_SNAPSHOT_PREFLIGHT.md). Snapshot natural-ke
 ## Revision 2
 
 See [persistent identity reservations](V3_IDENTITY_RESERVATIONS.md) for the additive revision 2 ledger and explicit upgrade contract. Reservations are not materialized entities.
+
+
+## Revision 3
+
+See [canonical field metadata](V3_FIELD_METADATA.md) for field identity, scoped ownership, editable attributes and explicit upgrade to current from protected V3 copies. No legacy import yet.

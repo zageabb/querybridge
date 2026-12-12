@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -82,7 +82,23 @@ DDL2 = (
     )""",
 )
 SCHEMA_CHECKSUM_2 = hashlib.sha256("\n".join(DDL2).encode()).hexdigest()
-MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2))
+# Immutable earlier migration checksums; add only the new field table.
+DDL3 = (
+    """CREATE TABLE v3_field (
+        id TEXT PRIMARY KEY NOT NULL, model_id TEXT NOT NULL, object_id TEXT NOT NULL,
+        technical_key TEXT NOT NULL, display_name TEXT, data_type TEXT,
+        nullable INTEGER CHECK(nullable IN (0,1)),
+        ordinal_position INTEGER NOT NULL CHECK(ordinal_position>=0),
+        description TEXT, expression TEXT,
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        UNIQUE(model_id,id), UNIQUE(model_id,object_id,technical_key),
+        FOREIGN KEY(model_id,object_id) REFERENCES v3_object(model_id,id) ON DELETE RESTRICT
+    )""",
+    "CREATE INDEX v3_field_order ON v3_field(model_id,object_id,ordinal_position,id)",
+)
+SCHEMA_CHECKSUM_3 = hashlib.sha256("\n".join(DDL3).encode()).hexdigest()
+MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2),
+              (3, DDL3, SCHEMA_CHECKSUM_3))
 
 
 class StoreError(RuntimeError):
@@ -140,6 +156,51 @@ class MetadataObject:
     revision: int
 
 
+@dataclass(frozen=True)
+class MetadataField:
+    id: str
+    model_id: str
+    object_id: str
+    technical_key: str
+    display_name: str | None
+    data_type: str | None
+    nullable: bool | None
+    ordinal_position: int
+    description: str | None
+    expression: str | None
+    revision: int
+
+
+FIELD_ATTRIBUTES = ("technical_key", "display_name", "data_type", "nullable",
+                    "ordinal_position", "description", "expression")
+
+
+def field_values(values):
+    result = dict(values)
+    if set(result) != set(FIELD_ATTRIBUTES):
+        raise ValueError("Expected complete field metadata")
+    result["technical_key"] = key(result["technical_key"])
+    for name, limit in (("display_name", 512), ("data_type", 4096),
+                        ("description", 65536), ("expression", 65536)):
+        value = result[name]
+        if value is not None and (not isinstance(value, str) or len(value) > limit
+                                  or "\x00" in value):
+            raise ValueError("Invalid field metadata")
+    if result["nullable"] is not None and type(result["nullable"]) is not bool:
+        raise ValueError("Nullability must be true, false or unknown")
+    position = result["ordinal_position"]
+    if type(position) is not int or not 0 <= position <= 2147483647:
+        raise ValueError("Invalid ordinal position")
+    return result
+
+
+def field_record(row):
+    data = dict(row)
+    if data["nullable"] is not None:
+        data["nullable"] = bool(data["nullable"])
+    return data
+
+
 class MetadataRepository(Protocol):
     """Initial service-facing contract; no engine-specific connection exposed."""
     def create_model(self, technical_key: str, *, actor: str) -> str: ...
@@ -156,6 +217,19 @@ class MetadataRepository(Protocol):
                      after_id: str | None = None, limit: int = 50) -> list[MetadataObject]: ...
     def rename_object(self, model_id: str, object_id: str, technical_key: str, *,
                       expected_revision: int, actor: str) -> MetadataObject: ...
+
+
+    def create_field(self, model_id: str, object_id: str, technical_key: str, *,
+                     actor: str, display_name: str | None = None,
+                     data_type: str | None = None, nullable: bool | None = None,
+                     ordinal_position: int = 0, description: str | None = None,
+                     expression: str | None = None) -> MetadataField: ...
+    def get_field(self, model_id: str, field_id: str) -> MetadataField | None: ...
+    def list_fields(self, model_id: str, object_id: str, *,
+                    after: tuple[int, str] | None = None,
+                    limit: int = 50) -> list[MetadataField]: ...
+    def update_field(self, model_id: str, field_id: str, *, expected_revision: int,
+                     actor: str, changes: dict) -> MetadataField: ...
 
 
 class SQLiteMetadataRepository:
@@ -212,11 +286,19 @@ class SQLiteMetadataRepository:
 
     @classmethod
     def upgrade_from_v1(cls, path, *, confirm_disposable_copy=False):
-        """Explicit upgrade of a protected V3 revision-1 copy only.
+        """Explicit upgrade of a protected V3 revision-1 copy to current."""
+        return cls._upgrade(path, from_version=1,
+                            confirm_disposable_copy=confirm_disposable_copy)
 
-        Operator must retain a validated backup. Never upgrade a legacy store.
-        No automatic schema changes on open.
-        """
+    @classmethod
+    def upgrade_from_v2(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-2 copy to current."""
+        return cls._upgrade(path, from_version=2,
+                            confirm_disposable_copy=confirm_disposable_copy)
+
+    @classmethod
+    def _upgrade(cls, path, *, from_version, confirm_disposable_copy):
+        # Only known V3 revisions; no automatic or legacy upgrades.
         if confirm_disposable_copy is not True:
             raise StoreError("Explicit disposable-copy confirmation required")
         path = Path(path).absolute()
@@ -225,7 +307,7 @@ class SQLiteMetadataRepository:
         uri = path.as_uri()
         conn = sqlite3.connect(uri + "?mode=ro", uri=True)
         try:
-            cls._verify(conn, 1)
+            cls._verify(conn, from_version)
         finally:
             conn.close()
         conn = sqlite3.connect(uri + "?mode=rw", uri=True, isolation_level=None, timeout=1)
@@ -233,14 +315,17 @@ class SQLiteMetadataRepository:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA busy_timeout=1000")
             conn.execute("BEGIN IMMEDIATE")
-            cls._verify(conn, 1)
+            cls._verify(conn, from_version)
             if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                 raise StoreError("V3 writes require WAL mode")
-            for statement in DDL2:
-                conn.execute(statement)
-            conn.execute("INSERT INTO v3_schema_migration VALUES (?,?,?)",
-                         (2, SCHEMA_CHECKSUM_2, timestamp()))
-            conn.execute("PRAGMA user_version=2")
+            for version, statements, checksum in MIGRATIONS:
+                if version <= from_version:
+                    continue
+                for statement in statements:
+                    conn.execute(statement)
+                conn.execute("INSERT INTO v3_schema_migration VALUES (?,?,?)",
+                             (version, checksum, timestamp()))
+            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             cls._verify(conn)
             if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise StoreError("Foreign key integrity failure")
@@ -445,7 +530,7 @@ class SQLiteMetadataRepository:
                     reused += 1
                     continue
                 # A reservation cannot claim an existing object from another process.
-                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object"):
+                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object", "v3_field"):
                     if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                     (target_id,)).fetchone():
                         raise StoreError("Proposed identity already materialized")
@@ -471,3 +556,85 @@ class SQLiteMetadataRepository:
                 (canonical_uuid(model_id), canonical_uuid(dataset_id),
                  "" if after_id is None else canonical_uuid(after_id), limit))
             return [dict(row) for row in rows]
+
+
+    def create_field(self, model_id, object_id, technical_key, *, actor,
+                     display_name=None, data_type=None, nullable=None,
+                     ordinal_position=0, description=None, expression=None):
+        values = field_values({
+            "technical_key": technical_key, "display_name": display_name,
+            "data_type": data_type, "nullable": nullable,
+            "ordinal_position": ordinal_position, "description": description,
+            "expression": expression,
+        })
+        model_id, object_id = canonical_uuid(model_id), canonical_uuid(object_id)
+        identifier = str(uuid4())
+        data = {"id": identifier, "model_id": model_id, "object_id": object_id,
+                **values, "revision": 0}
+        with self._connection(read_only=False) as conn:
+            if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",
+                            (identifier,)).fetchone():
+                raise StoreError("Field UUID collides with reserved identity")
+            conn.execute(
+                """INSERT INTO v3_field
+                   (id,model_id,object_id,technical_key,display_name,data_type,
+                    nullable,ordinal_position,description,expression,revision)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (identifier, model_id, object_id,
+                 *(values[name] for name in FIELD_ATTRIBUTES), 0))
+            self._audit(conn, model_id, "field", identifier, "create", actor, None, data)
+        return MetadataField(**data)
+
+    def get_field(self, model_id, field_id):
+        with self._connection(read_only=True) as conn:
+            row = conn.execute("SELECT * FROM v3_field WHERE model_id=? AND id=?",
+                               (canonical_uuid(model_id), canonical_uuid(field_id))).fetchone()
+            return MetadataField(**field_record(row)) if row is not None else None
+
+    def list_fields(self, model_id, object_id, *, after=None, limit=50):
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Page size must be 1–200")
+        if after is None:
+            position, identifier = -1, ""
+        else:
+            if (not isinstance(after, tuple) or len(after) != 2
+                    or type(after[0]) is not int or not 0 <= after[0] <= 2147483647):
+                raise ValueError("Invalid field page cursor")
+            position, identifier = after[0], canonical_uuid(after[1])
+        with self._connection(read_only=True) as conn:
+            rows = conn.execute(
+                """SELECT * FROM v3_field WHERE model_id=? AND object_id=?
+                   AND (ordinal_position,id)>(?,?)
+                   ORDER BY ordinal_position,id LIMIT ?""",
+                (canonical_uuid(model_id), canonical_uuid(object_id),
+                 position, identifier, limit))
+            return [MetadataField(**field_record(row)) for row in rows]
+
+    def update_field(self, model_id, field_id, *, expected_revision, actor, changes):
+        model_id, field_id = canonical_uuid(model_id), canonical_uuid(field_id)
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Nonnegative revision required")
+        if not isinstance(changes, dict) or not changes or set(changes) - set(FIELD_ATTRIBUTES):
+            raise ValueError("Only field metadata attributes may be edited")
+        key(actor)
+        with self._connection(read_only=False) as conn:
+            row = conn.execute("SELECT * FROM v3_field WHERE model_id=? AND id=?",
+                               (model_id, field_id)).fetchone()
+            if row is None:
+                raise StoreError("Field not found in model")
+            before = field_record(row)
+            if before["revision"] != expected_revision:
+                raise StaleRevision("Field changed since read")
+            values = field_values({**{name: before[name] for name in FIELD_ATTRIBUTES}, **changes})
+            if all(values[name] == before[name] for name in FIELD_ATTRIBUTES):
+                return MetadataField(**before)
+            if conn.execute(
+                """UPDATE v3_field SET technical_key=?,display_name=?,data_type=?,
+                   nullable=?,ordinal_position=?,description=?,expression=?,revision=revision+1
+                   WHERE model_id=? AND id=? AND revision=?""",
+                (*(values[name] for name in FIELD_ATTRIBUTES),
+                 model_id, field_id, expected_revision)).rowcount != 1:
+                raise StaleRevision("Field changed since read")
+            after = {**before, **values, "revision": expected_revision + 1}
+            self._audit(conn, model_id, "field", field_id, "update", actor, before, after)
+            return MetadataField(**after)

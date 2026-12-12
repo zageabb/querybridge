@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from v3_metadata import (SQLiteMetadataRepository, StoreError, APPLICATION_ID,
-                         DDL, SCHEMA_CHECKSUM, legacy_identity)
+                         DDL, SCHEMA_CHECKSUM, SCHEMA_VERSION, legacy_identity)
 from scripts.v3_snapshot_preflight import proposal_id
 
 
@@ -109,7 +109,7 @@ def test_explicit_upgrade_keeps_v1_records_and_checksum(tmp_path):
     try:
         assert conn.execute("SELECT checksum FROM v3_schema_migration WHERE version=1").fetchone()[0] == SCHEMA_CHECKSUM
         assert conn.execute("SELECT technical_key FROM v3_model WHERE id=?", (model,)).fetchone()[0] == "original"
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
     finally:
         conn.close()
