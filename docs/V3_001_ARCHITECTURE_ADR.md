@@ -43,7 +43,7 @@ V3-002 introduces a repository interface for transactions, object identity looku
 
 ## Storage recommendation and decision gate
 
-Recommend PostgreSQL **if** shared, concurrent metadata editing is required and a dedicated disposable database can be provisioned and tested. PostgreSQL supports row-level write concurrency, stronger role separation and richer indexing; SQLite remains reasonable for single-user local mode, has no server credentials and simple file-based backups. Do not promise permanent dual-backend support. Keep portable UUIDs, parameterized SQL, explicit transaction boundaries, and logical snapshot format independent of the engine.
+Initial hypothesis: PostgreSQL if shared concurrent editing requires it. Corrected local comparison now passes on both engines; see [storage evaluation and proposed decision](V3_STORAGE_DECISION.md). Recommend retaining SQLite for initial V3, subject to owner acceptance and backup/restore gates. PostgreSQL remains a candidate when operational requirements justify it. PostgreSQL supports row-level write concurrency, stronger role separation and richer indexing; SQLite remains reasonable for single-user local mode, has no server credentials and simple file-based backups. Do not promise permanent dual-backend support. Keep portable UUIDs, parameterized SQL, explicit transaction boundaries, and logical snapshot format independent of the engine.
 
 | Evaluation | SQLite candidate | PostgreSQL candidate | Proposed acceptance |
 |---|---|---|---|
@@ -73,3 +73,8 @@ PR #26 merged 8bdcfcfe24d4be9de2b98c247d6dfd8a9137d8e7 from accepted head 915974
 ## Synthetic benchmark implementation
 
 [Storage benchmark runbook](V3_STORAGE_BENCHMARK.md) defines the executable common workload, fixture, safety boundaries and limitations. This measures indexed browse, bounded lineage and relationship queries, revision-based writes under one/four editors plus four readers. It does not yet measure production query plans, actual migration/restore or simultaneous same-row edit contention. No performance results or engine choice are claimed until independent local runs. The PostgreSQL driver is optional and benchmark-only; no change to existing runtime requirements.
+
+
+## Corrected comparison evidence
+
+See [V3 storage decision](V3_STORAGE_DECISION.md) for operator-reported revision 2 results, recommendation, limits, and synthetic online backup/restore rehearsal. Both engines passed; actual legacy copy/restore, owner decision and new CI still pending. This supersedes the initial hypothesis, not the migration or safety requirements.
