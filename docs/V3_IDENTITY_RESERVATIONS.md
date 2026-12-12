@@ -1,0 +1,11 @@
+# V3-002 — Persistent identity reservations
+
+Status: IN PROGRESS. Revision 2 adds a dataset registry and identity reservation ledger. Existing revision 1 DDL/checksum remain unchanged. New stores apply both migrations atomically. Opening revision 1 fails closed; explicit upgrade_from_v1(path, confirm_disposable_copy=True) is for a protected disposable V3 copy only, after a validated backup. Legacy SQLite databases are not upgraded by this method. No auto-upgrade, runtime integration or production authorization.
+
+Each reservation has model UUID, operator-assigned dataset UUID, source format, entity kind, exact normalized source key and deterministic proposed target UUID. SQLite integer row IDs and format-1 snapshot keys are distinct identity namespaces; a dataset UUID cannot switch format within a model. Reusing the same model and dataset on repeat imports returns the same reserved IDs. Existing reservations are never silently replaced or removed. The batch is atomic; duplicates, inconsistent persisted UUIDs and collisions refuse the batch. Audit records new reservations, not repeated no-op requests. Snapshot keys may contain private metadata: keep the V3 store protected and never upload it or its row contents to public GitHub. No authorization is implied by a model UUID.
+
+Reservations are NOT imported entities or verified mappings to an existing object. Materialization, reconciliation, explicit mapping between SQLite and snapshot identities, changes to legacy keys, dataset history, field repository and scope review remain future increments. Snapshot assignment labels, relationship provenance and knowledge remain in the original export; this increment does not classify or discard them. No automatic joins are created. The full legacy SQLite backup and recovery requirement remains separate.
+
+Local synthetic tests: python3 -B -m pytest -q tests/test_v3_metadata.py tests/test_v3_identity_reservations.py. New files only, no existing app database. For actual snapshot structural preflight use the already merged script from PR #32. The repository API is not exposed to Flask or a CLI that writes to an existing application database.
+
+Rollback: retain revision-1 backup, abandon disposable upgraded V3 copy if validation fails; never downgrade in place. Existing QueryBridge routes and legacy DB untouched.

@@ -30,7 +30,7 @@ def test_isolated_initialization_and_reopen(tmp_path):
         assert conn.execute("PRAGMA application_id").fetchone()[0] == APPLICATION_ID
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        assert conn.execute("SELECT count(*) FROM v3_schema_migration").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM v3_schema_migration").fetchone()[0] == SCHEMA_VERSION
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
     finally:
         conn.close()
