@@ -29,3 +29,21 @@ def test_cli_rejects_invalid_fixture(capsys):
     assert json.loads(capsys.readouterr().out) == {
         "passed": False, "error": "ValueError"
     }
+
+
+def test_copy_database_closes_destination_after_backup(tmp_path):
+    target = tmp_path / "backup.sqlite"
+    source = sqlite3.connect(":memory:")
+    try:
+        source.execute("CREATE TABLE example (value INTEGER)")
+        source.execute("INSERT INTO example VALUES (42)")
+        source.commit()
+        copy_database(source, target)
+        assert source.execute("SELECT value FROM example").fetchone() == (42,)
+    finally:
+        source.close()
+    restored = sqlite3.connect(target)
+    try:
+        assert restored.execute("SELECT value FROM example").fetchone() == (42,)
+    finally:
+        restored.close()

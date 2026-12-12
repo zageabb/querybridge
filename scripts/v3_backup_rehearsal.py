@@ -27,11 +27,11 @@ def copy_database(source, target):
     # The caller owns the disposable directory; never overwrite a file.
     if target.exists() or target.is_symlink():
         raise FileExistsError("Backup destination must be new")
-    with sqlite3.connect(target) as dest:
-        try:
-            source.backup(dest, pages=128, sleep=0.01)
-        finally:
-            dest.close()
+    dest = sqlite3.connect(target)
+    try:
+        source.backup(dest, pages=128, sleep=0.01)
+    finally:
+        dest.close()
 
 
 def rehearsal(*, objects=2000, fields_per_object=50, predicates=20000):
