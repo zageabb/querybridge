@@ -19,3 +19,8 @@ python3 -B -m pytest -q tests/test_v3_metadata.py
 ```
 
 Seven tests cover exclusive initialization/reopen, scoped duplicate names and paging, cross-model rejection, rename/stale revision/audit rollback, legacy/unknown version refusal, deterministic ID proposals and layer distinction. No new dependencies, no service restart, no UI routes; browser/UDA deployment acceptance remains future work. On rollback, revert code before integration; disposable V3 files are separate from legacy, never overwrite the legacy database. Keep failed initialization files for inspection; do not automatically delete arbitrary paths. Next: legacy inventory/dry-run on synthetic legacy schema, mapping ledger and reconciliation, fields/metadata service, then screen work subject to Application-Standard gate.
+
+
+## Snapshot input preparation
+
+See [format-1 snapshot preflight](V3_SNAPSHOT_PREFLIGHT.md). Snapshot natural-key proposals are separate from legacy integer IDs. No persisted mapping or actual migration yet.
