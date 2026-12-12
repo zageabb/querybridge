@@ -1,6 +1,6 @@
 # ADR V3-001 — Canonical metadata and persistence decision
 
-Status: IN PROGRESS — proposed design, SQLite baseline established in source review; PostgreSQL comparison and owner approval outstanding. No runtime schema change.
+Status: COMPLETE for architecture and synthetic storage gates; SQLite selected. Actual legacy backup/restore and migration approval remain outstanding. No runtime schema change.
 Product milestone: v3.0.0-alpha.1. References: V3_DEVELOPMENT_ROADMAP.md, DID.md, AGENTS.md.
 Baseline main: 8bdcfcfe24d4be9de2b98c247d6dfd8a9137d8e7.
 
@@ -78,3 +78,8 @@ PR #26 merged 8bdcfcfe24d4be9de2b98c247d6dfd8a9137d8e7 from accepted head 915974
 ## Corrected comparison evidence
 
 See [V3 storage decision](V3_STORAGE_DECISION.md) for operator-reported revision 2 results, recommendation, limits, and synthetic online backup/restore rehearsal. Both engines passed; actual legacy copy/restore, owner decision and new CI still pending. This supersedes the initial hypothesis, not the migration or safety requirements.
+
+
+## Accepted storage direction
+
+See V3_STORAGE_DECISION.md for both benchmark passes and full-size SQLite recovery acceptance. Retain SQLite for initial V3; V3_002_FOUNDATION.md defines the isolated first persistence increment. No live database migration or release approval.
