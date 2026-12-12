@@ -33,7 +33,8 @@ def test_materialize_and_reconcile_repeat():
     result = rehearsal(payload, rules())
     assert result["passed"]
     assert result["counts"] == {"objects": 2, "fields": 4, "relationships_reserved_only": 1,
-                               "knowledge_not_imported": 1, "scope_rules": 1}
+                               "knowledge_not_imported": 1, "scope_rules": 1,
+                               "resolved_table_scopes": 2, "archived_snapshots": 1}
     assert all(result["checks"].values())
     assert not result["full_payload_imported"]
     assert not result["original_assignment_labels_imported"]
