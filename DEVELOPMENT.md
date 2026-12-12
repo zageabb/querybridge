@@ -20,8 +20,8 @@ Continue the schema, SQL-builder, graphical join and AI-assisted query workflow 
 
 ## Status values
 
-- 🔵 PLANNED
-- 🔨 IN PROGRESS
+- 🔵 IN PROGRESS
+- 🔨 COMPLETE
 - 🚫 BLOCKED
 - ⏳ AWAITING ACCEPTANCE
 - ✅ COMPLETE
@@ -695,3 +695,10 @@ Adds synthetic online backup and restore rehearsal, 3 regression tests. New exac
 #### PR #30 CI correction
 
 Hosted Python Check run 48909564989 on head f408b8225d1507ed21b726089d3b7e3693df2303: 73 passed, 1 failed, 1 skipped; UDA passed, no ForgeBridge status at review. Failure in test_online_backup_and_independent_restore: destination sqlite3 connection closed inside its transaction context, causing context exit ProgrammingError. Fix explicit connection lifetime (try/finally close without transaction context) and add focused successful copy regression; retain full restore test and all integrity checks. No failed CI bypass. New head CI pending, full-size operator rehearsal and legacy recovery still pending.
+
+
+### V3-001 acceptance and V3-002 increment 1
+
+V3-001 synthetic storage/architecture gate: COMPLETE, subject to integration of this evidence. Operator supplied full-size recovery PASS (11/11), SQLite 3.37.2, backup 0.108 s, restore 0.088 s, matching canonical hashes and 226,010 fixture rows. See docs/V3_STORAGE_DECISION.md. PR #30 merged 0692a32c7205f2ca6cae657451bf5724de7a90ba; exact head 6f4ae290a5b4db4739c01406cc9eed60fcafd2fe passed ForgeBridge at 01:03:09 UTC, hosted Python 75 passed/1 skipped, UDA PASS. SQLite selection proceeds based on continuation and acceptance evidence; actual legacy inventory/backup/restore still required before import or cutover.
+
+V3-002 status: IN PROGRESS. Owner ChatGPT / repository maintainer. Branch feature/v3-002-metadata-foundation; depends on V3-001 accepted synthetic evidence. No parallel UI/migration changes; target main, exact-head CI required. Adds v3_metadata.py and seven synthetic tests; schema revision 1, exclusive new-store initialization, version/checksum gate, model/system/instance/namespace/object scoped UUID identities, transactional audit, paged lookup, stale revision rejection, deterministic proposed legacy IDs. No existing app integration, no legacy mapping persisted, no field/lineage/join implementation, no auth exposed. See docs/V3_002_FOUNDATION.md. Test results and external acceptance pending; no runtime dependency, UI, deployment or tag changes. Next: mapping ledger, legacy dry run/reconciliation, protected-copy acceptance and field metadata. V3-002 not complete.

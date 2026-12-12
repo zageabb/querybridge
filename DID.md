@@ -43,3 +43,8 @@ Dedicated authoring screens QB-13–19 make scope selection, table/field creatio
 ## V3-001 proposed architecture ADR
 
 See [V3-001 architecture and persistence ADR](docs/V3_001_ARCHITECTURE_ADR.md). Stable model-scoped identity and shared warehouse references, scoped relationship policies, grouped predicates, lineage and interface binding separation are proposed. PostgreSQL is recommended conditionally for concurrent shared use, not yet selected. Existing Flask/SQLite runtime and read-only AI analysis are preserved; migration/restore evidence and owner approval required before switching. Count-only baseline CLI does not initialize or change the application database.
+
+
+## V3 storage selection and isolated foundation
+
+SQLite selected following the successful cross-engine comparison and full-size synthetic recovery. See docs/V3_STORAGE_DECISION.md and docs/V3_002_FOUNDATION.md. V3 uses explicit separate stores, repository boundary, scoped UUIDs and versioned DDL; existing Flask/SQLite runtime remains unchanged. No permanent dual-engine promise or production cutover authorization.

@@ -1,6 +1,6 @@
 # V3-001 — Storage evaluation results and proposed decision
 
-Status: AWAITING ACCEPTANCE — performance comparison passed both engines; SQLite recommended for V3. Owner approval and backup/restore gates remain outstanding. This is not a production cutover or permanent dual-engine commitment.
+Status: COMPLETE for engine selection and synthetic performance/recovery gates. SQLite selected for initial V3 following operator continuation and full-size recovery acceptance; actual legacy recovery remains a migration prerequisite. This is not a production cutover or permanent dual-engine commitment.
 
 ## Operator evidence
 
@@ -40,3 +40,8 @@ Exit 0 = all synthetic checks passed, exit 1 = failed check, exit 2 = setup erro
 ## Integration evidence
 
 PR #29 merged db59aea790a80b9172150867ed5dd49badde59a0 from head 9dc6f2e60270265b036fb4ad958407afad669b4a, ForgeBridge success 2026-12-12 00:13:38 UTC and hosted Python/UDA success. Individual test counts not available from published status. This increment's exact-head CI and local backup rehearsal are pending.
+
+
+## Full-size recovery acceptance — 2026-12-12
+
+Operator provided successful JSON and exit output from merged PR #30, 0692a32c7205f2ca6cae657451bf5724de7a90ba, on Ubuntu / SQLite 3.37.2. All eleven checks true; backup 0.108 s, restore 0.088 s. Counts: 10 consumers, 100,000 fields, 4,000 inputs, 100,000 lineage edges, 2,000 objects, 20,000 predicates (226,010 total). Snapshot, backup and pre-edit restore SHA-256 all 02d7fdf7efb72fb4f7e7b3965c69699ac451ded56c225c86ee8ee3a642669921. WAL, independent source/restore writes and all three integrity checks passed. Operator supplied evidence, not independently retrieved raw artifact. PR #30 exact head 6f4ae290a5b4db4739c01406cc9eed60fcafd2fe had ForgeBridge success 01:03:09 UTC and hosted Python 75 passed, 1 skipped (opt-in PostgreSQL), UDA success. Proceed with SQLite foundation based on the prior continuation instruction and successful operator rehearsal; actual legacy copy and application rollback remain untested. No production approval inferred.
