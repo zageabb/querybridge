@@ -23,7 +23,7 @@ from contextlib import contextmanager
 
 DDL = (
     "CREATE TABLE qb_b_object (id INTEGER PRIMARY KEY, namespace TEXT NOT NULL, name TEXT NOT NULL, UNIQUE(namespace,name))",
-    "CREATE TABLE qb_b_field (id INTEGER PRIMARY KEY, object_id INTEGER NOT NULL REFERENCES qb_b_object(id), name TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, UNIQUE(object_id,name))",
+    "CREATE TABLE qb_b_field (id INTEGER PRIMARY KEY, object_id INTEGER NOT NULL REFERENCES qb_b_object(id), name TEXT COLLATE {field_collation} NOT NULL, revision INTEGER NOT NULL DEFAULT 0, UNIQUE(object_id,name))",
     "CREATE TABLE qb_b_predicate (id INTEGER PRIMARY KEY, left_id INTEGER NOT NULL REFERENCES qb_b_field(id), right_id INTEGER NOT NULL REFERENCES qb_b_field(id))",
     "CREATE INDEX qb_b_pred_left ON qb_b_predicate(left_id)",
     "CREATE INDEX qb_b_pred_right ON qb_b_predicate(right_id)",
@@ -34,6 +34,8 @@ DDL = (
 )
 TABLES = ("qb_b_object", "qb_b_field", "qb_b_predicate", "qb_b_lineage", "qb_b_consumer", "qb_b_input")
 BROWSE = "SELECT id,name FROM qb_b_field WHERE object_id=? AND name>=? AND name<? ORDER BY name,id LIMIT 50"
+# Fixed ASCII prefix with an exclusive bytewise successor, not a Unicode sentinel.
+BROWSE_BOUNDS = ("field_", "field`")
 TRACE = """WITH RECURSIVE walk(id,depth) AS (
     SELECT id,0 FROM qb_b_field WHERE id=?
     UNION
@@ -167,7 +169,7 @@ def fixture(store, objects, fields_per_object, predicates):
             assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
         with store.transaction(conn, write=True):
             for stmt in DDL:
-                conn.execute(stmt)
+                conn.execute(stmt.format(field_collation="BINARY" if store.engine=="sqlite" else '"C"'))
             store.many(conn,"INSERT INTO qb_b_object VALUES (?,?,?)",
                        ((i,"schema_%02d" % (i % 10),"object_%06d" % i) for i in range(1,objects+1)))
             store.many(conn,"INSERT INTO qb_b_field(id,object_id,name) VALUES (?,?,?)",
@@ -247,7 +249,7 @@ def one_round(store, *, objects, fields_per_object, predicates, adjacency,
                 expected_predicates = [(i,fid,(i-1+fields_per_object)%n+1)
                                        for i in range(fid,predicates+1,n)]
                 for name,query,args,expected in (
-                    ("browse",BROWSE,(oid,"field_","field_￿"),expected_fields),
+                    ("browse",BROWSE,(oid,*BROWSE_BOUNDS),expected_fields),
                     ("lineage",TRACE,(fid,),[(i,) for i in expected_trace(adjacency,fid)]),
                     ("relationships",RELATIONS,(fid,),expected_predicates),
                 ):
@@ -363,7 +365,8 @@ def benchmark(store, *, objects=2000, fields_per_object=50, predicates=20000,
         and not any(s["failures"].values()) and not any(s["warmup_failures"].values())
         for s in scenarios)
     return {
-        "format":"querybridge-v3-storage-benchmark","version":1,
+        "format":"querybridge-v3-storage-benchmark","version":2,
+        "browse_collation":"BINARY" if store.engine=="sqlite" else "C",
         "engine":store.engine,"engine_version":engine_version,
         "fixture":{"objects":objects,"fields_per_object":fields_per_object,"predicates":predicates,
                    "seed":seed,"operations_per_client":operations,"repeats":repeats},
