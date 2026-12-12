@@ -24,3 +24,8 @@ Seven tests cover exclusive initialization/reopen, scoped duplicate names and pa
 ## Snapshot input preparation
 
 See [format-1 snapshot preflight](V3_SNAPSHOT_PREFLIGHT.md). Snapshot natural-key proposals are separate from legacy integer IDs. No persisted mapping or actual migration yet.
+
+
+## Revision 2
+
+See [persistent identity reservations](V3_IDENTITY_RESERVATIONS.md) for the additive revision 2 ledger and explicit upgrade contract. Reservations are not materialized entities.

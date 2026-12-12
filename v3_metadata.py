@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -63,6 +63,26 @@ DDL = (
     "CREATE INDEX v3_audit_entity ON v3_audit(model_id,entity_type,entity_id)",
 )
 SCHEMA_CHECKSUM = hashlib.sha256("\n".join(DDL).encode()).hexdigest()
+# Keep revision 1 DDL/checksum immutable. Additive migration revision 2.
+DDL2 = (
+    """CREATE TABLE v3_legacy_dataset (
+        model_id TEXT NOT NULL, dataset_id TEXT NOT NULL,
+        source_format TEXT NOT NULL CHECK(source_format IN ('sqlite-row-v1','snapshot-key-v1')),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(model_id,dataset_id), UNIQUE(model_id,dataset_id,source_format),
+        FOREIGN KEY(model_id) REFERENCES v3_model(id) ON DELETE RESTRICT
+    )""",
+    """CREATE TABLE v3_identity_reservation (
+        model_id TEXT NOT NULL, dataset_id TEXT NOT NULL, source_format TEXT NOT NULL,
+        entity_kind TEXT NOT NULL, source_key TEXT NOT NULL, target_id TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(model_id,dataset_id,source_format,entity_kind,source_key),
+        FOREIGN KEY(model_id,dataset_id,source_format)
+            REFERENCES v3_legacy_dataset(model_id,dataset_id,source_format) ON DELETE RESTRICT
+    )""",
+)
+SCHEMA_CHECKSUM_2 = hashlib.sha256("\n".join(DDL2).encode()).hexdigest()
+MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2))
 
 
 class StoreError(RuntimeError):
@@ -158,10 +178,11 @@ class SQLiteMetadataRepository:
                 raise StoreError("Local WAL storage required")
             conn.execute("BEGIN IMMEDIATE")
             try:
-                for statement in DDL:
-                    conn.execute(statement)
-                conn.execute("INSERT INTO v3_schema_migration VALUES (?,?,?)",
-                             (SCHEMA_VERSION, SCHEMA_CHECKSUM, timestamp()))
+                for version, statements, checksum in MIGRATIONS:
+                    for statement in statements:
+                        conn.execute(statement)
+                    conn.execute("INSERT INTO v3_schema_migration VALUES (?,?,?)",
+                                 (version, checksum, timestamp()))
                 conn.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 conn.execute("COMMIT")
@@ -175,9 +196,9 @@ class SQLiteMetadataRepository:
         return cls(path)
 
     @staticmethod
-    def _verify(conn):
+    def _verify(conn, version=SCHEMA_VERSION):
         if (conn.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID
-                or conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION):
+                or conn.execute("PRAGMA user_version").fetchone()[0] != version):
             raise StoreError("Not a supported V3 metadata store")
         try:
             ledger = conn.execute(
@@ -185,8 +206,52 @@ class SQLiteMetadataRepository:
             ).fetchall()
         except sqlite3.DatabaseError as exc:
             raise StoreError("Invalid V3 migration ledger") from exc
-        if [tuple(row) for row in ledger] != [(SCHEMA_VERSION, SCHEMA_CHECKSUM)]:
+        expected = [(v, checksum) for v, _, checksum in MIGRATIONS if v <= version]
+        if [tuple(row) for row in ledger] != expected:
             raise StoreError("Unknown V3 migration history")
+
+    @classmethod
+    def upgrade_from_v1(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-1 copy only.
+
+        Operator must retain a validated backup. Never upgrade a legacy store.
+        No automatic schema changes on open.
+        """
+        if confirm_disposable_copy is not True:
+            raise StoreError("Explicit disposable-copy confirmation required")
+        path = Path(path).absolute()
+        if path.is_symlink() or not path.is_file():
+            raise StoreError("V3 store must be an existing regular file")
+        uri = path.as_uri()
+        conn = sqlite3.connect(uri + "?mode=ro", uri=True)
+        try:
+            cls._verify(conn, 1)
+        finally:
+            conn.close()
+        conn = sqlite3.connect(uri + "?mode=rw", uri=True, isolation_level=None, timeout=1)
+        try:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=1000")
+            conn.execute("BEGIN IMMEDIATE")
+            cls._verify(conn, 1)
+            if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                raise StoreError("V3 writes require WAL mode")
+            for statement in DDL2:
+                conn.execute(statement)
+            conn.execute("INSERT INTO v3_schema_migration VALUES (?,?,?)",
+                         (2, SCHEMA_CHECKSUM_2, timestamp()))
+            conn.execute("PRAGMA user_version=2")
+            cls._verify(conn)
+            if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise StoreError("Foreign key integrity failure")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+        return cls(path)
 
     @contextmanager
     def _connection(self, *, read_only):
@@ -325,3 +390,84 @@ class SQLiteMetadataRepository:
                      "revision": expected_revision + 1}
             self._audit(conn, model_id, "object", object_id, "rename", actor, before, after)
             return MetadataObject(**after)
+
+
+    def reserve_snapshot(self, model_id, dataset_id, payload, *, actor):
+        """Persist proposed UUIDs only; no object, field or join is imported."""
+        from scripts.v3_snapshot_preflight import inspect_snapshot, table_key, field_key, proposal_id
+        model_id, dataset_id = canonical_uuid(model_id), canonical_uuid(dataset_id)
+        result = inspect_snapshot(payload, model_id=model_id, dataset_id=dataset_id)
+        if not result["structural_preflight_passed"]:
+            raise StoreError("Snapshot preflight failed")
+        proposals = []
+        for table in payload["tables"]:
+            tk = table_key(table)
+            proposals.append(("table", tk))
+            proposals.extend(("field", (*tk, column["column_name"]))
+                             for column in table["columns"])
+        proposals.extend(("relationship", (field_key(rel["left"]), field_key(rel["right"])))
+                         for rel in payload.get("relationships", []))
+        entries = [(kind, json.dumps(identity, ensure_ascii=True, separators=(",", ":")),
+                    proposal_id(model_id, dataset_id, kind, identity))
+                   for kind, identity in proposals]
+        return self._reserve(model_id, dataset_id, "snapshot-key-v1", entries, actor)
+
+    def reserve_legacy_rows(self, model_id, dataset_id, identities, *, actor):
+        """Reserve stable IDs for explicitly supplied legacy integer row IDs."""
+        model_id, dataset_id = canonical_uuid(model_id), canonical_uuid(dataset_id)
+        entries = [(kind, str(row_id), legacy_identity(model_id, dataset_id, kind, row_id))
+                   for kind, row_id in identities]
+        return self._reserve(model_id, dataset_id, "sqlite-row-v1", entries, actor)
+
+    def _reserve(self, model_id, dataset_id, source_format, entries, actor):
+        key(actor)
+        if len({(kind, source_key) for kind, source_key, _ in entries}) != len(entries):
+            raise StoreError("Duplicate reservation input")
+        inserted = reused = 0
+        with self._connection(read_only=False) as conn:
+            dataset = conn.execute(
+                "SELECT source_format FROM v3_legacy_dataset WHERE model_id=? AND dataset_id=?",
+                (model_id, dataset_id)).fetchone()
+            if dataset is None:
+                conn.execute("INSERT INTO v3_legacy_dataset VALUES (?,?,?,?)",
+                             (model_id, dataset_id, source_format, timestamp()))
+            elif dataset[0] != source_format:
+                raise StoreError("Dataset identity already belongs to a different source format")
+            for kind, source_key, target_id in entries:
+                existing = conn.execute(
+                    """SELECT target_id FROM v3_identity_reservation
+                       WHERE model_id=? AND dataset_id=? AND source_format=?
+                         AND entity_kind=? AND source_key=?""",
+                    (model_id, dataset_id, source_format, kind, source_key)).fetchone()
+                if existing is not None:
+                    if existing[0] != target_id:
+                        raise StoreError("Persisted identity differs from deterministic proposal")
+                    reused += 1
+                    continue
+                # A reservation cannot claim an existing object from another process.
+                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object"):
+                    if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
+                                    (target_id,)).fetchone():
+                        raise StoreError("Proposed identity already materialized")
+                conn.execute("INSERT INTO v3_identity_reservation VALUES (?,?,?,?,?,?,?)",
+                             (model_id, dataset_id, source_format, kind, source_key,
+                              target_id, timestamp()))
+                inserted += 1
+            if inserted or dataset is None:
+                self._audit(conn, model_id, "legacy_dataset", dataset_id, "reserve", actor, None,
+                            {"source_format": source_format, "inserted": inserted, "reused": reused})
+        return {"inserted": inserted, "reused": reused, "materialized": False}
+
+    def list_identity_reservations(self, model_id, dataset_id, *, after_id=None, limit=50):
+        """Read reserved identities locally; never expose directly through an API."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Page size must be 1–200")
+        with self._connection(read_only=True) as conn:
+            rows = conn.execute(
+                """SELECT entity_kind,source_key,target_id,source_format
+                   FROM v3_identity_reservation
+                   WHERE model_id=? AND dataset_id=? AND target_id>?
+                   ORDER BY target_id LIMIT ?""",
+                (canonical_uuid(model_id), canonical_uuid(dataset_id),
+                 "" if after_id is None else canonical_uuid(after_id), limit))
+            return [dict(row) for row in rows]
