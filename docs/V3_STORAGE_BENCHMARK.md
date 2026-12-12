@@ -48,3 +48,8 @@ Exit 0 means synthetic workload and thresholds passed; 1 means workload/threshol
 ## Benchmark revision 2 — portable browse comparison
 
 Operator run of merged PR #28 on Ubuntu reported SQLite 3.37.2 PASS and PostgreSQL 16.16 FAIL: every measured browse read was incorrect (240 in each editor scenario), while other read shapes, write reconciliation, integrity and fixture hashes agreed. The original browse bounds used a Unicode noncharacter as an exclusive upper bound under engine-dependent collations. That is not portable and is the leading explanation, not a confirmed PostgreSQL defect. Revision 2 uses explicit bytewise field-name collation (SQLite BINARY, PostgreSQL C) and ASCII prefix bounds [field_, field followed by backtick). This is specific to the synthetic ASCII fixture, not a proposed production Unicode search policy. Both engines must rerun revision 2 for fair comparison. JSON reports version 2 and browse collation. Optional PostgreSQL regression: run with QB_BENCH_TEST_POSTGRESQL=1 and the dedicated empty qb_bench_* environment only; otherwise skipped. No corrected PostgreSQL result yet.
+
+
+## Corrected operator results
+
+Revision 2 passed on both SQLite and PostgreSQL; see [V3 storage decision](V3_STORAGE_DECISION.md) for recorded measurements and proposed SQLite selection. No new database access or production migration authorized.

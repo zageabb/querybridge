@@ -683,3 +683,10 @@ Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: fix/v3-benc
 | write p95 ms | 25.439 | 22.074 |
 
 Both integrity and revision reconciliation passed; no busy/conflict/other errors. SQLite workload passed; PostgreSQL returned 240 incorrect results in each measured editor scenario, all browse reads. Investigated nonportable Unicode upper bound/collation. Corrected fixture column to explicit BINARY/C collation and ASCII bounds, added literal-prefix boundary test and opt-in PostgreSQL smoke test; pending exact-head CI and operator rerun on both engines. No engine decision, production changes or tag. Backup/restore and live baseline remain separate gates.
+
+
+### V3-001 — corrected benchmark acceptance and proposed SQLite decision
+
+Status: IN PROGRESS. Owner: ChatGPT / repository maintainer. Branch: feature/v3-001-storage-decision-rehearsal. Depends on merged PR #29 (db59aea790a80b9172150867ed5dd49badde59a0); exact accepted head 9dc6f2e60270265b036fb4ad958407afad669b4a passed ForgeBridge 2026-12-12 00:13:38 UTC, Python/UDA checks passed. No test counts from status. No parallel UI or migration changes. Operator revision 2 results: both engines PASS with equal counts/hash and zero measured/warmup failures, correct integrity/revisions and stale-update rejection. Full measured p95 values and rationale in docs/V3_STORAGE_DECISION.md. Recommend SQLite for initial V3, owner acceptance pending; repository/service boundary retains future PostgreSQL migration option without promising dual backends.
+
+Adds synthetic online backup and restore rehearsal, 3 regression tests. New exact-head CI and full-size local rehearsal pending. Actual legacy inventory, backup and restore on a protected copy still outstanding; no production data or service touched. V3-002 remains planned pending owner decision and acceptance gates. No tags.
