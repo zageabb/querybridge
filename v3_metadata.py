@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -97,8 +97,22 @@ DDL3 = (
     "CREATE INDEX v3_field_order ON v3_field(model_id,object_id,ordinal_position,id)",
 )
 SCHEMA_CHECKSUM_3 = hashlib.sha256("\n".join(DDL3).encode()).hexdigest()
+# Original parsed JSON is evidence, not the active canonical metadata.
+DDL4 = (
+    """CREATE TABLE v3_snapshot_archive (
+        model_id TEXT NOT NULL, dataset_id TEXT NOT NULL,
+        source_format TEXT NOT NULL CHECK(source_format='snapshot-key-v1'),
+        payload_sha256 TEXT NOT NULL, payload_json TEXT NOT NULL,
+        scope_sha256 TEXT NOT NULL, scope_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(model_id,dataset_id,payload_sha256,scope_sha256),
+        FOREIGN KEY(model_id,dataset_id,source_format)
+            REFERENCES v3_legacy_dataset(model_id,dataset_id,source_format) ON DELETE RESTRICT
+    )""",
+)
+SCHEMA_CHECKSUM_4 = hashlib.sha256("\n".join(DDL4).encode()).hexdigest()
 MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2),
-              (3, DDL3, SCHEMA_CHECKSUM_3))
+              (3, DDL3, SCHEMA_CHECKSUM_3), (4, DDL4, SCHEMA_CHECKSUM_4))
 
 
 class StoreError(RuntimeError):
@@ -294,6 +308,12 @@ class SQLiteMetadataRepository:
     def upgrade_from_v2(cls, path, *, confirm_disposable_copy=False):
         """Explicit upgrade of a protected V3 revision-2 copy to current."""
         return cls._upgrade(path, from_version=2,
+                            confirm_disposable_copy=confirm_disposable_copy)
+
+    @classmethod
+    def upgrade_from_v3(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-3 copy to current."""
+        return cls._upgrade(path, from_version=3,
                             confirm_disposable_copy=confirm_disposable_copy)
 
     @classmethod
