@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QueryBridge — Add source table / view</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3-sources.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='v3-source-create.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
+<main class="qb13-page">
+  <p><a href="{{ url_for('v3_sources.screen') }}">Source Manager</a> / Add table or view</p>
+  <h1>Add source table or view</h1>
+  <p class="muted">Create metadata only. No source system DDL or data changes.</p>
+  {% if not namespaces %}
+  <section class="panel"><h2>No source namespaces on this page</h2><p>Return to the first page or ask the model administrator to configure a source namespace.</p><a href="{{ url_for('v3_sources.new_object') }}">First namespace page</a></section>
+  {% else %}
+  <section class="panel" id="qb13-create"
+    data-session-url="{{ url_for('v3_sources.edit_session') }}"
+    data-create-url="{{ url_for('v3_sources.create') }}"
+    data-screen-url="{{ url_for('v3_sources.screen') }}">
+    <p role="status" aria-live="polite" id="qb13-create-status">Loading editor…</p>
+    <noscript><p>JavaScript is required to review and create metadata.</p></noscript>
+    <form id="qb13-create-form">
+      <fieldset id="qb13-create-inputs" disabled>
+        <legend>Table definition</legend>
+        <label for="qb13-create-namespace">Source namespace</label>
+        <select id="qb13-create-namespace" required>
+          <option value="">Choose a namespace</option>
+          {% for ns in namespaces %}
+          <option value="{{ ns.id }}">{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog or '(no catalog)' }} / {{ ns.schema_name or '(no schema)' }}{% if ns.module %} / {{ ns.module }}{% endif %} · {{ ns.assignment }}</option>
+          {% endfor %}
+        </select>
+        <label for="qb13-create-name">Technical name</label>
+        <input id="qb13-create-name" required maxlength="512">
+        <label for="qb13-create-kind">Object type</label>
+        <select id="qb13-create-kind"><option value="table">Table</option><option value="view">View</option></select>
+        <h2>Fields</h2>
+        <p class="muted">Add fields in the desired order. You may create an empty dictionary if needed.</p>
+        <div id="qb13-create-fields"></div>
+        <button type="button" class="secondary" id="qb13-add-field">Add field</button>
+      </fieldset>
+      <div class="qb13-actions">
+        <button type="submit" class="primary" id="qb13-create-review" disabled>Review new object</button>
+        <button type="button" class="primary" id="qb13-create-save" disabled>Create reviewed object</button>
+        <a href="{{ url_for('v3_sources.screen') }}" class="button-link secondary">Cancel</a>
+      </div>
+    </form>
+    <section id="qb13-create-preview" hidden aria-labelledby="qb13-create-preview-title">
+      <h2 id="qb13-create-preview-title" tabindex="-1">Review new metadata</h2>
+      <p>Review these values. The server validates the full definition when you create it.</p>
+      <p id="qb13-create-summary"></p>
+      <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Proposed fields">
+        <table><thead><tr><th>Position</th><th>Technical name</th><th>Display name</th><th>Type</th><th>Nullable</th><th>Description</th></tr></thead><tbody id="qb13-create-preview-rows"></tbody></table>
+      </div>
+    </section>
+    <template id="qb13-new-field-template">
+      <fieldset class="qb13-new-field">
+        <legend>Field</legend>
+        <div class="qb13-edit-grid">
+          <label>Technical field name<input data-attr="technical_key" required maxlength="512"></label>
+          <label>Display name<input data-attr="display_name" maxlength="512"></label>
+          <label>Data type<input data-attr="data_type" maxlength="4096"></label>
+          <label>Nullable<select data-attr="nullable"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
+          <label>Description<textarea data-attr="description" maxlength="65536" rows="2"></textarea></label>
+        </div>
+        <button type="button" class="secondary" data-remove>Remove field</button>
+      </fieldset>
+    </template>
+  </section>
+  {% if namespaces|length == page_size %}<p><a href="{{ url_for('v3_sources.new_object', after_namespace=namespaces[-1].id) }}">Next namespace page</a></p>{% endif %}
+  {% endif %}
+</main>
+</body>
+</html>

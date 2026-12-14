@@ -327,6 +327,10 @@ class MetadataRepository(Protocol):
                           limit: int = 50) -> dict | None: ...
 
 
+    def list_dictionary_namespaces(self, model_id: str, layer: str, *,
+                                   after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -1004,3 +1008,16 @@ class SQLiteMetadataRepository:
                    AND (ordinal_position,id)>(?,?) ORDER BY ordinal_position,id LIMIT ?""",
                 (model_id, object_id, position, identifier, limit))]
             return {"object": dict(row), "fields": fields}
+
+
+    def list_dictionary_namespaces(self, model_id, layer, *, after_id=None, limit=50):
+        """Model/layer-scoped directory including empty namespaces."""
+        cursor = directory_page(limit, after_id)
+        with self._connection(read_only=True) as conn:
+            return [dict(r) for r in conn.execute(
+                """SELECT n.*,s.technical_key AS system_key,i.technical_key AS instance_key
+                   FROM v3_namespace n
+                   JOIN v3_instance i ON i.model_id=n.model_id AND i.id=n.instance_id
+                   JOIN v3_system s ON s.model_id=i.model_id AND s.id=i.system_id
+                   WHERE n.model_id=? AND n.layer=? AND n.id>? ORDER BY n.id LIMIT ?""",
+                (canonical_uuid(model_id), directory_layer(layer), cursor, limit))]

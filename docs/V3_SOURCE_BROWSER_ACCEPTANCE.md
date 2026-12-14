@@ -45,3 +45,8 @@ Local optional run in an isolated test virtual environment, after installing Fla
     python -B -m scripts.v3_source_browser_acceptance --confirm-synthetic-only --output qb13-browser-results
 
 The output directory must not exist. Chromium system libraries must already be installed (or install via the Playwright documented dependency command on a dedicated test host). No credentials are printed by the automated runner. No actual browser acceptance result is claimed until the exact-head job passes; visual/manual gates remain separate.
+
+
+## B13 — Graphical creation
+
+In the editor view select Add table / view, explicitly choose a source namespace, enter the technical name and table/view kind. Add or remove field rows (up to 100), choose type/nullability and optional labels/descriptions. Field position follows row order. Review new object, inspect values and create; the review is local, server validation happens on Create. Any change invalidates review. On conflict or interrupted response verify stored metadata before retrying; no overwrite. On success the stored object opens. Viewer cannot open the creation page. Namespace pages are paginated; choose the page before editing. Actual scope creation and source data are not supported. New B13 automated group and route tests pending CI. PR #44 verified 146 regression tests passed, one skipped and 11 browser groups passed; [run](https://github.com/zageabb/querybridge/actions/runs/49288355027). Full visual/manual acceptance remains separate.

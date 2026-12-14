@@ -28,3 +28,9 @@
 #qb13-diff td { white-space:pre-wrap; overflow-wrap:anywhere; }
 #qb13-edit-status { overflow-wrap:anywhere; }
 @media(max-width:768px) { .qb13-edit-grid { grid-template-columns:minmax(0,1fr); } }
+
+#qb13-create-inputs, .qb13-new-field { min-width:0; padding:12px; border:1px solid #98a2b3; border-radius:8px; }
+.qb13-new-field { margin:12px 0; }
+#qb13-create-preview td { white-space:pre-wrap; overflow-wrap:anywhere; }
+#qb13-create-status, #qb13-create-summary { overflow-wrap:anywhere; }
+#qb13-create-namespace { max-width:100%; }
