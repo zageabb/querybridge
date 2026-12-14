@@ -85,3 +85,23 @@ class WarehouseProjection(DictionaryAuthoring):
         self._projection_access(actor, model_id, write=False)
         return self._repository.list_direct_lineage(
             model_id, target_object_id, after_id=after_id, limit=limit)
+
+
+    def preview_derived(self, *, actor, model_id, namespace_id, technical_key, kind,
+                        source_object_id, expected_source_revision, mappings):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.preview_derived_projection(
+            model_id, namespace_id, technical_key, kind, source_object_id,
+            expected_source_revision, mappings)
+
+    def commit_derived(self, *, actor, model_id, namespace_id, technical_key, kind,
+                       source_object_id, expected_source_revision, mappings, preview_digest):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.commit_derived_projection(
+            model_id, namespace_id, technical_key, kind, source_object_id,
+            expected_source_revision, mappings, preview_digest=preview_digest, actor=actor)
+
+    def projection_lineage(self, *, actor, model_id, target_object_id, after_id=None, limit=50):
+        self._projection_access(actor, model_id, write=False)
+        return self._repository.list_projection_lineage(
+            model_id, target_object_id, after_id=after_id, limit=limit)
