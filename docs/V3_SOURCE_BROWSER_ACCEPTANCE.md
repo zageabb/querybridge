@@ -32,3 +32,16 @@ Replace USER@SERVER with the existing SSH login/address. Open the same local URL
 | B12 | Stop host and restart | Fresh fixture and credentials; edits from previous run not retained |
 
 Record each PASS/FAIL with browser/viewport and brief observations. Capture desktop/mobile screenshots of synthetic data for comparison with QB-13 Figma draft frames (node 21:183 and 21:320). Actual UDA prefixed-route acceptance, enterprise identity/grant provider, graphical creation, final visual and accessibility approval remain separate. Flask test-client tests exercise the fixture and authoring API but do not replace browser acceptance. No Playwright dependency added, no actual browser execution claimed by this PR.
+
+
+## Automated Chromium acceptance (new increment)
+
+Hosted QueryBridge Python Check now includes a separate browser job, running a fresh synthetic fixture over an ephemeral loopback port, with Playwright 1.57.0 pinned only for this test job. No new production dependency, no alteration of the offline ForgeBridge image. The runner starts and stops its own host and never accepts external URLs or a real database. It checks B01–B08, theme persistence and representative keyboard operation (B09), five CSS viewport widths (B10), and empty results (B11). It saves desktop/mobile screenshots and a JSON report containing only synthetic acceptance evidence. A failing group fails hosted CI; the report preserves completed groups, not-run groups are not marked passed. This does not certify actual browser zoom, full keyboard/contrast/WCAG, Figma parity, B12 manual restart or real UDA/enterprise authorization. Existing synthetic unit tests cover fresh fixture lifecycle. The browser artifact is retained seven days and contains fictional records only.
+
+Local optional run in an isolated test virtual environment, after installing Flask and browser-test tooling:
+
+    python -m pip install 'Flask>=3.1,<4' 'playwright==1.57.0'
+    python -m playwright install chromium
+    python -B -m scripts.v3_source_browser_acceptance --confirm-synthetic-only --output qb13-browser-results
+
+The output directory must not exist. Chromium system libraries must already be installed (or install via the Playwright documented dependency command on a dedicated test host). No credentials are printed by the automated runner. No actual browser acceptance result is claimed until the exact-head job passes; visual/manual gates remain separate.

@@ -759,3 +759,6 @@ The QB-13 read-only browser view and protected JSON authoring routes are availab
 ### Run the synthetic Source Manager acceptance host
 
 For isolated local browser testing only: `python3 -B -m scripts.v3_source_test_host --confirm-synthetic-only --port 5186`. See [QB-13 browser acceptance](docs/V3_SOURCE_BROWSER_ACCEPTANCE.md) for SSH tunnelling, temporary credentials, acceptance cases and cleanup. Never expose this host via UDA or use it for actual metadata.
+
+
+The hosted Python Check also runs an isolated Chromium acceptance job. See the same browser acceptance guide for the optional local Playwright runner and its limitations.

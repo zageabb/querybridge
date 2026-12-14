@@ -242,3 +242,26 @@ jobs:
 
           conn.close()
           PY
+
+  qb13-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated browser-test dependencies
+        run: python -m pip install 'Flask>=3.1,<4' 'playwright==1.57.0'
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Source Manager real browser acceptance
+        run: python -B -m scripts.v3_source_browser_acceptance --confirm-synthetic-only --output qb13-browser-results
+      - name: Upload synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qb13-browser-evidence
+          path: qb13-browser-results/
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,249 @@
+"""Run real Chromium acceptance against a fresh synthetic QB-13 fixture only."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+from threading import Thread
+
+from werkzeug.serving import make_server
+
+from scripts.v3_source_test_host import BASE, synthetic_host
+
+
+@contextmanager
+def running_host():
+    with synthetic_host() as (app, passwords, fixture):
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", passwords, fixture
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+            server.server_close()
+
+
+def browser_acceptance(browser, expect, output):
+    checks = {}
+    with running_host() as (origin, passwords, fixture):
+        repo = fixture["repo"]
+        model = fixture["model"]
+        contexts = []
+
+        def context(role):
+            ctx = browser.new_context(
+                http_credentials={"username": role, "password": passwords[role],
+                                  "origin": origin},
+                viewport={"width": 1440, "height": 920})
+            ctx.set_default_timeout(8000)
+            contexts.append(ctx)
+            return ctx
+
+        def selected(page):
+            page.goto(origin + BASE + "?object=" + fixture["orders"])
+            expect(page.locator("#qb13-edit-fields")).to_be_enabled()
+            expect(page.locator("#qb13-edit-status")).to_have_text("No unsaved changes.")
+
+        def group(page):
+            return page.locator('[data-field-id="' + fixture["amount"] + '"]')
+
+        def expand(page):
+            section = group(page)
+            if section.get_attribute("open") is None:
+                section.locator("summary").click()
+            return section
+
+        def display(page):
+            return expand(page).locator('[data-attribute="display_name"]')
+
+        def preview(page):
+            page.locator("#qb13-preview").click()
+            expect(page.locator("#qb13-diff")).to_be_visible()
+            expect(page.locator("#qb13-save")).to_be_enabled()
+
+        def save(page):
+            page.locator("#qb13-save").click()
+            expect(page.locator("#qb13-edit-status")).to_contain_text("Saved:")
+            expect(page.locator("#qb13-save")).to_be_disabled()
+
+        def discard(page):
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#qb13-discard").click()
+            expect(page.locator("#qb13-edit-status")).to_contain_text("Draft discarded")
+            expect(page.locator("#qb13-save")).to_be_disabled()
+
+        def stored():
+            return repo.get_field(model, fixture["amount"])
+
+        editor = context("editor")
+        page = editor.new_page()
+        current = "B01_search_and_scope"
+        try:
+            page.goto(origin + BASE)
+            expect(page.locator(".qb13-object-list li")).to_have_count(3)
+            page.locator("#qb13-query").fill("ORDERS")
+            page.get_by_role("button", name="Search", exact=True).click()
+            expect(page.locator(".qb13-object-list li")).to_have_count(1)
+            page.locator(".qb13-object-list a").first.click()
+            expect(page.locator("#qb13-edit-fields")).to_be_enabled()
+            expect(page.locator("#qb13-edit-status")).to_have_text("No unsaved changes.")
+            expect(page.locator("[data-field-id]")).to_have_count(4)
+            assert "WAREHOUSE_ONLY" not in page.locator("body").inner_text()
+            assert "OTHER_MODEL_ONLY" not in page.locator("body").inner_text()
+            checks[current] = True
+
+            current = "B02_preview_no_write"
+            initial = stored()
+            display(page).fill("Order value")
+            group(page).locator('[data-attribute="nullable"]').select_option("false")
+            preview(page)
+            expect(page.locator("#qb13-diff-rows")).to_contain_text("Net amount")
+            expect(page.locator("#qb13-diff-rows")).to_contain_text("Order value")
+            assert stored() == initial
+            checks[current] = True
+
+            current = "B03_invalidate_preview"
+            display(page).fill("Reviewed order value")
+            expect(page.locator("#qb13-save")).to_be_disabled()
+            expect(page.locator("#qb13-diff")).to_be_hidden()
+            checks[current] = True
+
+            current = "B04_save_and_reload"
+            preview(page)
+            save(page)
+            page.locator("#qb13-reload").click()
+            expect(page.locator("#qb13-edit-status")).to_have_text("No unsaved changes.")
+            expect(display(page)).to_have_value("Reviewed order value")
+            assert stored().revision == initial.revision + 1
+            assert stored().nullable is False
+            checks[current] = True
+
+            current = "B05_discard"
+            saved = stored()
+            display(page).fill("Discard this")
+            discard(page)
+            expect(display(page)).to_have_value(saved.display_name)
+            assert stored() == saved
+            checks[current] = True
+
+            current = "B06_validation"
+            group(page).locator('[data-attribute="technical_key"]').fill("ORDER_ID")
+            page.locator("#qb13-preview").click()
+            expect(page.locator("#qb13-edit-status")).to_contain_text("conflict")
+            expect(page.locator("#qb13-save")).to_be_disabled()
+            assert stored() == saved
+            discard(page)
+            group(page).locator('[data-attribute="technical_key"]').fill(" ")
+            page.locator("#qb13-preview").click()
+            expect(page.locator("#qb13-edit-status")).to_contain_text("cannot be blank")
+            expect(page.locator("#qb13-save")).to_be_disabled()
+            discard(page)
+            checks[current] = True
+
+            current = "B07_concurrent_conflict"
+            other = context("editor").new_page()
+            selected(other)
+            selected(page)
+            display(page).fill("First editor")
+            display(other).fill("Second editor")
+            preview(page)
+            preview(other)
+            save(page)
+            other.locator("#qb13-save").click()
+            expect(other.locator("#qb13-edit-status")).to_contain_text("draft is retained")
+            expect(other.locator("#qb13-save")).to_be_disabled()
+            expect(display(other)).to_have_value("Second editor")
+            assert stored().display_name == "First editor"
+            discard(other)
+            checks[current] = True
+
+            current = "B08_viewer_read_only"
+            viewer = context("viewer").new_page()
+            viewer.goto(origin + BASE + "?object=" + fixture["orders"])
+            expect(viewer.locator("#qb13-authoring")).to_have_count(0)
+            expect(viewer.locator(".qb13-editor")).to_contain_text("First editor")
+            expect(viewer.locator(".qb13-state")).to_have_text("Read-only access.")
+            checks[current] = True
+
+            current = "B09_theme_and_keyboard"
+            selected(page)
+            page.locator("#querybridge-theme-toggle").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            page.reload()
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            expect(page.locator("#qb13-edit-fields")).to_be_enabled()
+            section = group(page)
+            summary = section.locator("summary")
+            summary.focus()
+            expect(summary).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(section).to_have_attribute("open", "")
+            page.locator("#querybridge-theme-toggle").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            checks[current] = True
+
+            current = "B10_responsive_widths"
+            for width in (1440, 1280, 1024, 768, 390):
+                page.set_viewport_size({"width": width, "height": 920 if width > 768 else 844})
+                page.locator("#qb13-preview").scroll_into_view_if_needed()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (
+                    "Page-wide overflow at CSS viewport width " + str(width))
+                expect(page.locator("#qb13-preview")).to_be_visible()
+                if width in (1440, 390):
+                    page.screenshot(path=str(output / ("qb13-" + str(width) + ".png")),
+                                    full_page=True)
+            checks[current] = True
+
+            current = "B11_empty_search"
+            page.locator("#qb13-query").fill("NO_MATCH_IN_FIXTURE")
+            page.get_by_role("button", name="Search", exact=True).click()
+            expect(page.locator(".qb13-directory")).to_contain_text("No matching source objects.")
+            expect(page.locator("#qb13-authoring")).to_have_count(0)
+            checks[current] = True
+        except Exception:
+            checks[current] = False
+            try:
+                page.screenshot(path=str(output / "qb13-failure.png"), full_page=True)
+            except Exception:
+                pass
+            raise
+        finally:
+            (output / "results.json").write_text(json.dumps({
+                "browser": "chromium", "browser_version": browser.version,
+                "synthetic_only": True, "checks": checks,
+                "passed": len(checks) == 11 and all(checks.values()),
+                "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
+                                     "Figma visual review", "actual UDA and enterprise auth",
+                                     "operator restart B12 (covered by unit tests)"],
+            }, indent=2) + "\n", encoding="utf-8")
+            for ctx in reversed(contexts):
+                ctx.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True,
+                        help="New directory for synthetic screenshots and results")
+    parser.add_argument("--confirm-synthetic-only", action="store_true")
+    args = parser.parse_args(argv)
+    if not args.confirm_synthetic_only:
+        parser.error("--confirm-synthetic-only is required")
+    from playwright.sync_api import sync_playwright, expect
+    # Refuse reuse/overwrite of any pre-existing directory.
+    args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            browser_acceptance(browser, expect, args.output)
+        finally:
+            browser.close()
+    print("PASS: 11 automated synthetic Chromium acceptance groups")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
