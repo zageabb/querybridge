@@ -1,0 +1,16 @@
+/* QB-13 uses the existing QueryBridge shell, panel and theme classes. */
+.qb13-page { width: min(1440px, calc(100% - 32px)); margin: 24px auto; }
+.qb13-layout { display:grid; grid-template-columns:minmax(240px, 320px) minmax(0, 1fr); gap:16px; }
+.qb13-layout .panel { min-width:0; margin:0; }
+.qb13-directory form input { margin-bottom:12px; }
+.qb13-object-list { list-style:none; padding:0; margin:16px 0; }
+.qb13-object-list a { display:block; padding:12px; border-radius:8px; color:inherit; text-decoration:none; overflow-wrap:anywhere; }
+.qb13-object-list a[aria-current] { outline:2px solid #175cd3; outline-offset:-2px; }
+.qb13-object-list span { display:block; font-size:12px; margin-top:4px; }
+.qb13-table-scroll { overflow-x:auto; margin:12px 0; }
+.qb13-table-scroll table { border-collapse:collapse; width:100%; min-width:650px; }
+.qb13-table-scroll th, .qb13-table-scroll td { text-align:left; padding:10px; border-bottom:1px solid currentColor; overflow-wrap:anywhere; }
+.qb13-editor h2, .qb13-editor p { overflow-wrap:anywhere; }
+.qb13-state { font-size:14px; }
+.qb13-page :focus-visible { outline:2px solid #175cd3; outline-offset:3px; }
+@media(max-width:768px) { .qb13-layout { grid-template-columns:minmax(0,1fr); } .qb13-layout .panel { padding:16px; } }

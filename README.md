@@ -749,3 +749,8 @@ QueryBridge adopts the **Application-Standard v1.0** screen/development governan
 The draft covers twelve desktop workflow screens including Metadata, Schema Explorer, Schema Map, Query Builder, Data Tables, Knowledge, Schema Chat, AI Skills, Administration, LLM Setup, Knowledge Document and Snapshots; dark Schema Map, three mobile views and shared state patterns. These are design proposals, **not** deployed replacements. Any future UI change must link the relevant screen spec and update the user manual, maintain original Graphviz/HTML5 functionality and real metadata lineage semantics, and verify CI, responsive/keyboard QA and live deployment separately.
 
 Upstream standard snapshots are checked into `docs/standards/` so agents can use the same screen-building, design-system, Figma component and QA guidance without guessing. Their theme tokens are draft and must be approved before implementation. See `docs/screens/` for per-screen scope and handoff.
+
+
+## V3 Source Manager — isolated development
+
+The QB-13 read-only browser view and protected JSON authoring routes are available as an opt-in blueprint for an explicitly configured test host only. They are not enabled in the existing application. See [isolated HTTP increment](docs/V3_SOURCE_ROUTES.md) for scope, security requirements and test instructions. Browser editing and production integration remain pending.

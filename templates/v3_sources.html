@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QueryBridge — Source Manager</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3-sources.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
+<main class="qb13-page">
+  <p class="muted">Design / Source Manager</p>
+  <h1>Source Manager</h1>
+  <p class="muted">Inspect source dictionaries. No source system data is changed.</p>
+  <p role="status" class="qb13-state">{{ 'Authoring access available; browser editor pending.' if can_write else 'Read-only access.' }}</p>
+  <div class="qb13-layout">
+    <section class="panel qb13-directory" aria-label="Source directory">
+      <h2>Source directory</h2>
+      <form method="get" action="{{ url_for('v3_sources.screen') }}">
+        <label for="qb13-query">Search tables</label>
+        <input id="qb13-query" name="q" value="{{ query }}" maxlength="512">
+        {% if namespace_id %}<input type="hidden" name="namespace" value="{{ namespace_id }}">{% endif %}
+        <button class="primary" type="submit">Search</button>
+        <a class="button-link secondary" href="{{ url_for('v3_sources.screen') }}">Clear</a>
+      </form>
+      {% if not objects %}<p>No matching source objects.</p>{% endif %}
+      <ul class="qb13-object-list">
+      {% for item in objects %}
+        <li><a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %}
+          href="{{ url_for('v3_sources.screen', q=query, namespace=namespace_id, object=item.id) }}">
+          <strong>{{ item.technical_key }}</strong>
+          <span>{{ item.system_key }} / {{ item.instance_key }}</span>
+          <span>{{ item.catalog }}{% if item.schema_name %}.{{ item.schema_name }}{% endif %} · {{ item.kind }}</span>
+        </a></li>
+      {% endfor %}
+      </ul>
+      {% if objects|length == page_size %}
+      <a href="{{ url_for('v3_sources.screen', q=query, namespace=namespace_id, after_name=objects[-1].technical_key, after_id=objects[-1].id) }}">Next table page</a>
+      {% endif %}
+    </section>
+    <section class="panel qb13-editor" aria-label="Selected source object">
+      {% if detail %}
+      <h2>{{ detail.object.technical_key }}</h2>
+      <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }} · {{ detail.object.kind }} · Revision {{ detail.object.revision }}</p>
+      <h3>Field definitions</h3>
+      {% if not detail.fields %}<p>No fields on this page.</p>{% endif %}
+      <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Field definitions table">
+        <table><thead><tr><th scope="col">Technical name</th><th scope="col">Display name</th><th scope="col">Data type</th><th scope="col">Nullable</th><th scope="col">Description</th></tr></thead>
+        <tbody>{% for field in detail.fields %}
+          <tr><th scope="row">{{ field.technical_key }}</th><td>{{ field.display_name if field.display_name is not none else '—' }}</td><td>{{ field.data_type if field.data_type is not none else '—' }}</td><td>{{ 'Unknown' if field.nullable is none else ('Yes' if field.nullable else 'No') }}</td><td>{{ field.description if field.description is not none else '—' }}</td></tr>
+        {% endfor %}</tbody></table>
+      </div>
+      {% if detail.fields|length == page_size %}
+      <a href="{{ url_for('v3_sources.screen', q=query, namespace=namespace_id, object=detail.object.id, after_position=detail.fields[-1].ordinal_position, after_field=detail.fields[-1].id) }}">Next field page</a>
+      {% endif %}
+      {% else %}<h2>Select a table or view</h2><p class="muted">Choose an object from the source directory to inspect its fields.</p>{% endif %}
+    </section>
+  </div>
+</main>
+</body>
+</html>
