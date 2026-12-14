@@ -215,6 +215,56 @@ def field_record(row):
     return data
 
 
+
+@dataclass(frozen=True)
+class DictionaryObject:
+    id: str
+    model_id: str
+    namespace_id: str
+    technical_key: str
+    kind: str
+    revision: int
+    system_id: str
+    system_key: str
+    instance_id: str
+    instance_key: str
+    layer: str
+    catalog: str
+    schema_name: str
+    module: str
+    assignment: str
+
+
+def directory_layer(layer):
+    if layer not in ("source", "warehouse"):
+        raise ValueError("Source or warehouse layer required")
+    return layer
+
+
+def directory_page(limit, after_id):
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise ValueError("Page size must be 1–200")
+    return "" if after_id is None else canonical_uuid(after_id)
+
+
+def dictionary_fields(fields):
+    if not isinstance(fields, list) or len(fields) > 10000:
+        raise ValueError("Expected a field list of at most 10000 records")
+    result = []
+    names = set()
+    defaults = {"display_name": None, "data_type": None, "nullable": None,
+                "ordinal_position": 0, "description": None, "expression": None}
+    for field in fields:
+        if not isinstance(field, dict) or set(field) - set(FIELD_ATTRIBUTES):
+            raise ValueError("Unsupported field attributes")
+        values = field_values({**defaults, **field})
+        if values["technical_key"] in names:
+            raise ValueError("Duplicate field technical key")
+        names.add(values["technical_key"])
+        result.append(values)
+    return result
+
+
 class MetadataRepository(Protocol):
     """Initial service-facing contract; no engine-specific connection exposed."""
     def create_model(self, technical_key: str, *, actor: str) -> str: ...
@@ -244,6 +294,23 @@ class MetadataRepository(Protocol):
                     limit: int = 50) -> list[MetadataField]: ...
     def update_field(self, model_id: str, field_id: str, *, expected_revision: int,
                      actor: str, changes: dict) -> MetadataField: ...
+
+
+
+    def list_models(self, *, after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+    def list_systems(self, model_id: str, *, after_id: str | None = None,
+                     limit: int = 50) -> list[dict]: ...
+    def list_instances(self, model_id: str, system_id: str, *,
+                       after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+    def list_namespaces(self, model_id: str, instance_id: str, layer: str, *,
+                        after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+    def search_dictionary_objects(self, model_id: str, layer: str, *,
+                                  query: str = "", namespace_id: str | None = None,
+                                  after: tuple[str, str] | None = None,
+                                  limit: int = 50) -> list[DictionaryObject]: ...
+    def create_dictionary_object(self, model_id: str, namespace_id: str, layer: str,
+                                 technical_key: str, kind: str, fields: list[dict], *,
+                                 actor: str) -> tuple[MetadataObject, list[MetadataField]]: ...
 
 
 class SQLiteMetadataRepository:
@@ -658,3 +725,110 @@ class SQLiteMetadataRepository:
             after = {**before, **values, "revision": expected_revision + 1}
             self._audit(conn, model_id, "field", field_id, "update", actor, before, after)
             return MetadataField(**after)
+
+
+    def list_models(self, *, after_id=None, limit=50):
+        cursor = directory_page(limit, after_id)
+        with self._connection(read_only=True) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id,technical_key,revision FROM v3_model WHERE id>? ORDER BY id LIMIT ?",
+                (cursor, limit))]
+
+    def list_systems(self, model_id, *, after_id=None, limit=50):
+        cursor = directory_page(limit, after_id)
+        with self._connection(read_only=True) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM v3_system WHERE model_id=? AND id>? ORDER BY id LIMIT ?",
+                (canonical_uuid(model_id), cursor, limit))]
+
+    def list_instances(self, model_id, system_id, *, after_id=None, limit=50):
+        cursor = directory_page(limit, after_id)
+        with self._connection(read_only=True) as conn:
+            return [dict(r) for r in conn.execute(
+                """SELECT * FROM v3_instance WHERE model_id=? AND system_id=?
+                   AND id>? ORDER BY id LIMIT ?""",
+                (canonical_uuid(model_id), canonical_uuid(system_id), cursor, limit))]
+
+    def list_namespaces(self, model_id, instance_id, layer, *, after_id=None, limit=50):
+        cursor = directory_page(limit, after_id)
+        with self._connection(read_only=True) as conn:
+            return [dict(r) for r in conn.execute(
+                """SELECT * FROM v3_namespace WHERE model_id=? AND instance_id=?
+                   AND layer=? AND id>? ORDER BY id LIMIT ?""",
+                (canonical_uuid(model_id), canonical_uuid(instance_id),
+                 directory_layer(layer), cursor, limit))]
+
+    def search_dictionary_objects(self, model_id, layer, *, query="", namespace_id=None,
+                                  after=None, limit=50):
+        directory_page(limit, None)
+        model_id, layer = canonical_uuid(model_id), directory_layer(layer)
+        query = key(query, allow_empty=True)
+        params = [model_id, layer, query, query]
+        extra = ""
+        if namespace_id is not None:
+            extra += " AND o.namespace_id=?"
+            params.append(canonical_uuid(namespace_id))
+        if after is not None:
+            if not isinstance(after, tuple) or len(after) != 2:
+                raise ValueError("Invalid dictionary page cursor")
+            extra += " AND (o.technical_key,o.id)>(?,?)"
+            params.extend((key(after[0]), canonical_uuid(after[1])))
+        params.append(limit)
+        with self._connection(read_only=True) as conn:
+            rows = conn.execute(
+                """SELECT o.*,s.id AS system_id,s.technical_key AS system_key,
+                   i.id AS instance_id,i.technical_key AS instance_key,n.layer,
+                   n.catalog,n.schema_name,n.module,n.assignment
+                   FROM v3_object o
+                   JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                   JOIN v3_instance i ON i.model_id=n.model_id AND i.id=n.instance_id
+                   JOIN v3_system s ON s.model_id=i.model_id AND s.id=i.system_id
+                   WHERE o.model_id=? AND n.layer=? AND o.kind IN ('table','view')
+                     AND (?='' OR instr(o.technical_key,?)>0)"""
+                + extra + " ORDER BY o.technical_key,o.id LIMIT ?", params)
+            return [DictionaryObject(**dict(r)) for r in rows]
+
+    def create_dictionary_object(self, model_id, namespace_id, layer, technical_key,
+                                 kind, fields, *, actor):
+        """Create one table/view with explicitly entered fields atomically.
+
+        No external DDL, no inferred lineage or relationship, no overwrite.
+        The future route must enforce model permissions independently.
+        """
+        model_id, namespace_id = canonical_uuid(model_id), canonical_uuid(namespace_id)
+        layer, technical_key = directory_layer(layer), key(technical_key)
+        key(actor)
+        if kind not in ("table", "view"):
+            raise ValueError("Dictionary object must be a table or view")
+        values = dictionary_fields(fields)
+        obj = MetadataObject(str(uuid4()), model_id, namespace_id, technical_key, kind, 0)
+        records = [MetadataField(id=str(uuid4()), model_id=model_id, object_id=obj.id,
+                                 **value, revision=0) for value in values]
+        identifiers = [obj.id] + [f.id for f in records]
+        if len(set(identifiers)) != len(identifiers):
+            raise StoreError("Generated identity collision")
+        with self._connection(read_only=False) as conn:
+            namespace = conn.execute(
+                "SELECT layer FROM v3_namespace WHERE model_id=? AND id=?",
+                (model_id, namespace_id)).fetchone()
+            if namespace is None or namespace[0] != layer:
+                raise StoreError("Namespace is outside the selected dictionary scope")
+            for identifier in identifiers:
+                if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",
+                                (identifier,)).fetchone():
+                    raise StoreError("Generated identity collides with a reservation")
+            conn.execute(
+                """INSERT INTO v3_object
+                   (id,model_id,namespace_id,technical_key,kind,revision)
+                   VALUES (?,?,?,?,?,?)""",
+                (obj.id, model_id, namespace_id, technical_key, kind, 0))
+            self._audit(conn, model_id, "object", obj.id, "create", actor, None, vars(obj))
+            for f in records:
+                conn.execute(
+                    """INSERT INTO v3_field
+                       (id,model_id,object_id,technical_key,display_name,data_type,
+                        nullable,ordinal_position,description,expression,revision)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (f.id, model_id, obj.id, *(getattr(f, name) for name in FIELD_ATTRIBUTES), 0))
+                self._audit(conn, model_id, "field", f.id, "create", actor, None, vars(f))
+        return obj, records
