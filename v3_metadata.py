@@ -322,6 +322,11 @@ class MetadataRepository(Protocol):
                                actor: str) -> dict: ...
 
 
+    def dictionary_detail(self, model_id: str, layer: str, object_id: str, *,
+                          after: tuple[int, str] | None = None,
+                          limit: int = 50) -> dict | None: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -966,3 +971,36 @@ class SQLiteMetadataRepository:
                 changed_fields += 1
             return {"object": after, "fields": [item["after"] for item in plan["fields"]],
                     "object_changed": object_changed, "changed_fields": changed_fields}
+
+
+    def dictionary_detail(self, model_id, layer, object_id, *, after=None, limit=50):
+        """Read one dictionary object and field page from one consistent snapshot."""
+        directory_page(limit, None)
+        model_id, object_id = canonical_uuid(model_id), canonical_uuid(object_id)
+        layer = directory_layer(layer)
+        if after is None:
+            position, identifier = -1, ""
+        else:
+            if (not isinstance(after, tuple) or len(after) != 2
+                    or type(after[0]) is not int or not 0 <= after[0] <= 2147483647):
+                raise ValueError("Invalid field page cursor")
+            position, identifier = after[0], canonical_uuid(after[1])
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            row = conn.execute(
+                """SELECT o.*,s.id AS system_id,s.technical_key AS system_key,
+                   i.id AS instance_id,i.technical_key AS instance_key,n.layer,
+                   n.catalog,n.schema_name,n.module,n.assignment
+                   FROM v3_object o
+                   JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                   JOIN v3_instance i ON i.model_id=n.model_id AND i.id=n.instance_id
+                   JOIN v3_system s ON s.model_id=i.model_id AND s.id=i.system_id
+                   WHERE o.model_id=? AND o.id=? AND n.layer=? AND o.kind IN ('table','view')""",
+                (model_id, object_id, layer)).fetchone()
+            if row is None:
+                return None
+            fields = [field_record(r) for r in conn.execute(
+                """SELECT * FROM v3_field WHERE model_id=? AND object_id=?
+                   AND (ordinal_position,id)>(?,?) ORDER BY ordinal_position,id LIMIT ?""",
+                (model_id, object_id, position, identifier, limit))]
+            return {"object": dict(row), "fields": fields}
