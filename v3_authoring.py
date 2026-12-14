@@ -56,3 +56,32 @@ class DictionaryAuthoring:
             model_id, layer, object_id, expected_revision=expected_revision,
             technical_key=technical_key, field_edits=field_edits,
             preview_digest=preview_digest, actor=actor)
+
+
+class WarehouseProjection(DictionaryAuthoring):
+    """Trusted internal service; both upstream read and target access required."""
+
+    def _projection_access(self, actor, model_id, *, write):
+        self._check(actor, model_id, "source", "read")
+        self._check(actor, model_id, "warehouse", "read")
+        if write:
+            self._check(actor, model_id, "warehouse", "write")
+
+    def preview(self, *, actor, model_id, namespace_id, technical_key, kind,
+                source_object_id, expected_source_revision, selections):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.preview_warehouse_projection(
+            model_id, namespace_id, technical_key, kind, source_object_id,
+            expected_source_revision, selections)
+
+    def commit(self, *, actor, model_id, namespace_id, technical_key, kind,
+               source_object_id, expected_source_revision, selections, preview_digest):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.commit_warehouse_projection(
+            model_id, namespace_id, technical_key, kind, source_object_id,
+            expected_source_revision, selections, preview_digest=preview_digest, actor=actor)
+
+    def lineage(self, *, actor, model_id, target_object_id, after_id=None, limit=50):
+        self._projection_access(actor, model_id, write=False)
+        return self._repository.list_direct_lineage(
+            model_id, target_object_id, after_id=after_id, limit=limit)
