@@ -55,3 +55,8 @@ In the editor view select Add table / view, explicitly choose a source namespace
 ## B14 — Source scope navigation
 
 Choose source scope, search by system, instance, catalog, schema or module (literal case-sensitive substring), and select a namespace. Search tables within the selected scope; Clear removes the table search only. All source namespaces resets scope. Empty namespaces can be selected and used to create metadata. Add table / view preselects the current namespace; Cancel returns to it. Choose another namespace on the create page resets the scope selection. No namespace provisioning or multi-model switching in this increment. Reader can navigate but cannot create. Test wrong-model/layer and mismatched detail URLs separately. B14 checks mobile selection, empty state, preselection and reset; new CI pending. PR #45 passed 148 regression tests, one skipped and 12 browser groups ([run](https://github.com/zageabb/querybridge/actions/runs/49304046204)).
+
+
+## B15 — Direct warehouse projection
+
+Synthetic host now also provides /design/databricks. Use editor to select ORDERS, choose warehouse namespace, select visible ORDER_ID and NET_AMOUNT, alias, preview and save. Changes invalidate preview; saved lineage preserves upstream IDs and displays source revision status. Viewer sees stored mappings only. Hosted Chromium B15 verifies this workflow and five CSS viewport widths, capturing QB-14 desktop/mobile screenshots. Existing B01–B14 coverage unchanged; actual visual/zoom/WCAG and live UDA/identity acceptance separate.

@@ -765,3 +765,8 @@ The hosted Python Check also runs an isolated Chromium acceptance job. See the s
 
 
 Choose source scope to browse/search namespaces by system, instance, catalog, schema or module. Table search and new-object creation use the explicitly selected namespace; use All source namespaces to reset. The host-configured model and source layer remain fixed.
+
+
+## V3 Databricks Designer — isolated development
+
+The same synthetic host offers `/design/databricks` for direct source-to-warehouse projections, aliasing, preview/save and lineage inspection. See [warehouse projection guide](docs/V3_WAREHOUSE_PROJECTION.md). No registration in the live app; no physical Databricks writes.

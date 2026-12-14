@@ -1,0 +1,10 @@
+/* Shared QB-13 shell/layout; QB-14 mapping controls only. */
+#qb14-inputs { min-width:0; border:1px solid #98a2b3; padding:12px; border-radius:8px; }
+#qb14-namespace { max-width:100%; }
+.qb14-field { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid #98a2b3; overflow-wrap:anywhere; }
+.qb14-field[hidden] { display:none; }
+.qb14-field label { min-width:0; }
+.qb14-check { display:flex; gap:8px; align-items:center; }
+.qb14-check input[type=checkbox] { width:auto; margin:0; flex:none; }
+#qb14-status, #qb14-review-target { overflow-wrap:anywhere; }
+@media(max-width:768px) { .qb14-field { grid-template-columns:minmax(0,1fr); gap:4px; } }

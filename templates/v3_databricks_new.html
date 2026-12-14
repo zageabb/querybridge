@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QueryBridge — New warehouse projection</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3-sources.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3-databricks.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='v3-databricks.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
+<main class="qb13-page">
+  <p><a href="{{ url_for('v3_databricks.screen') }}">Databricks Designer</a> / New warehouse object</p>
+  <h1>New warehouse object</h1>
+  <p class="muted">Select fields from one source table or view, choose destination names and review the direct mappings.</p>
+  <div class="qb13-layout">
+    <section class="panel qb13-directory" aria-label="Upstream object selection">
+      <h2>Upstream object</h2>
+      <form method="get" action="{{ url_for('v3_databricks.new_projection') }}">
+        <label for="qb14-source-search">Search source tables</label>
+        <input id="qb14-source-search" name="q" value="{{ query }}" maxlength="512">
+        <button type="submit" class="primary">Search sources</button>
+      </form>
+      {% if not objects %}<p>No matching source objects.</p>{% endif %}
+      <ul class="qb13-object-list">
+      {% for item in objects %}<li><a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %} href="{{ url_for('v3_databricks.new_projection', q=query, source=item.id) }}"><strong>{{ item.technical_key }}</strong><span>{{ item.system_key }} / {{ item.instance_key }}</span><span>{{ item.catalog }}.{{ item.schema_name }} · {{ item.kind }}</span></a></li>{% endfor %}
+      </ul>
+      {% if objects|length == page_size %}<a href="{{ url_for('v3_databricks.new_projection', q=query, after_name=objects[-1].technical_key, after_id=objects[-1].id) }}">Next source page</a>{% endif %}
+    </section>
+    <section class="panel qb13-editor" aria-label="Target projection">
+      {% if not detail %}<h2>Select an upstream object</h2>
+      {% elif too_many %}<h2>Source object exceeds this editor's limit</h2><p>More than 1,000 fields. No partial projection is loaded. A larger-object workflow is required.</p>
+      {% elif not detail.fields %}<h2>{{ detail.object.technical_key }}</h2><p>This source object has no fields.</p>
+      {% else %}
+      <h2>Target fields — {{ detail.object.technical_key }}</h2>
+      <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }}</p>
+      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
+        <p id="qb14-status" role="status" aria-live="polite">Loading editor…</p>
+        <noscript><p>JavaScript is required to review and create a projection.</p></noscript>
+        <fieldset id="qb14-inputs" disabled>
+          <legend>Warehouse target</legend>
+          <div class="qb13-edit-grid">
+          <label>Target namespace<select id="qb14-namespace" required><option value="">Choose target namespace</option>{% for ns in namespaces %}{% if ns.assignment == 'assigned' %}<option value="{{ ns.id }}">{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog or '(no catalog)' }} / {{ ns.schema_name or '(no schema)' }}{% if ns.module %} / {{ ns.module }}{% endif %}</option>{% endif %}{% endfor %}</select></label>
+          <label>Target technical name<input id="qb14-name" maxlength="512" required></label>
+          <label>Object type<select id="qb14-kind"><option value="table">Table</option><option value="view">View</option></select></label>
+          </div>
+          {% if namespaces|length == page_size %}<p><a href="{{ url_for('v3_databricks.new_projection', q=query, source=detail.object.id, after_namespace=namespaces[-1].id) }}">Next target namespace page</a></p>{% endif %}
+          <h3>Choose source fields</h3>
+          <p>Types and nullability are copied; original fields remain unchanged.</p>
+          <label for="qb14-filter">Filter visible fields</label><input id="qb14-filter" maxlength="512">
+          <div class="qb13-actions"><button type="button" class="secondary" id="qb14-select">Select visible</button><button type="button" class="secondary" id="qb14-clear">Clear visible</button><span id="qb14-count" role="status">0 selected</span></div>
+          <div id="qb14-fields">
+          {% for field in detail.fields %}
+          <div class="qb14-field" data-field-id="{{ field.id }}" data-revision="{{ field.revision }}" data-name="{{ field.technical_key }}">
+            <label class="qb14-check"><input type="checkbox" data-select> {{ field.technical_key }}</label>
+            <span>{{ field.data_type or 'Unknown type' }} · {{ 'Unknown' if field.nullable is none else ('Nullable' if field.nullable else 'Not nullable') }}</span>
+            <label>Destination name<input data-alias maxlength="512" value="{{ field.technical_key }}" disabled></label>
+          </div>
+          {% endfor %}
+          </div>
+        </fieldset>
+        <div class="qb13-actions"><button type="button" id="qb14-discard" class="secondary" disabled>Discard draft</button><button type="button" id="qb14-preview" class="primary" disabled>Preview mappings</button><button type="button" id="qb14-save" class="primary" disabled>Save mappings</button></div>
+        <section id="qb14-review" hidden aria-labelledby="qb14-review-title">
+          <h3 id="qb14-review-title" tabindex="-1">Review validated mappings</h3>
+          <p id="qb14-review-target"></p>
+          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Validated mappings"><table><thead><tr><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Type</th><th scope="col">Nullable</th></tr></thead><tbody id="qb14-review-rows"></tbody></table></div>
+        </section>
+      </section>
+      {% endif %}
+    </section>
+  </div>
+</main>
+</body>
+</html>
