@@ -175,3 +175,43 @@ def test_create_rejects_foreign_namespace_and_duplicate_fields(ctx):
     assert client.post(API + "/objects", json={**data, "fields": data["fields"] * 2},
                        headers=auth).status_code == 400
     assert repo.search_dictionary_objects(model, "source", query="NEW") == []
+
+
+def test_scope_navigation_includes_empty_and_rejects_wrong_layer(ctx):
+    client, repo, model, obj, _, hidden, outsider, state, source = ctx
+    system = repo.create_system(model, "Finance demo", actor="setup")
+    instance = repo.create_instance(model, system, "Sandbox", actor="setup")
+    empty = repo.create_namespace(model, instance, "source", catalog="ledger",
+                                  schema_name="EMPTY_SCOPE", actor="setup")
+    response = client.get(BASE + "/scopes?scope_q=Finance",
+                          environ_overrides={"SCRIPT_NAME": "/apps/querybridge"})
+    assert response.status_code == 200
+    assert b"Finance demo" in response.data and b"EMPTY_SCOPE" in response.data
+    assert source.encode() not in response.data
+    assert ("/apps/querybridge/design/sources?namespace=" + empty).encode() in response.data
+    page = client.get(BASE, query_string={"namespace": empty})
+    assert b"This source namespace has no tables or views." in page.data
+    assert b"ORDERS" not in page.data
+    assert client.get(BASE, query_string={"namespace": empty, "object": obj.id}).status_code == 404
+    for ns in (hidden.namespace_id, outsider.namespace_id):
+        assert client.get(BASE, query_string={"namespace": ns}).status_code == 404
+        assert client.get(BASE + "/api/objects", query_string={"namespace": ns}).status_code == 404
+        assert client.get(BASE + "/new", query_string={"namespace": ns}).status_code == 404
+    selected = client.get(BASE + "/new", query_string={"namespace": empty})
+    assert empty.encode() in selected.data and b"selected" in selected.data
+    assert source.encode() not in selected.data
+    state["actor"] = "viewer"
+    assert client.get(BASE + "/scopes").status_code == 200
+    assert client.get(BASE + "/new", query_string={"namespace": empty}).status_code == 403
+
+
+def test_namespace_literal_search_and_pagination(ctx):
+    _, repo, model, _, _, _, _, _, source = ctx
+    system = repo.create_system(model, "Finance_%", actor="setup")
+    instance = repo.create_instance(model, system, "Sandbox", actor="setup")
+    ns = repo.create_namespace(model, instance, "source", catalog="ledger", actor="setup")
+    assert [r["id"] for r in repo.list_dictionary_namespaces(model, "source", query="_%")] == [ns]
+    assert repo.list_dictionary_namespaces(model, "source", query="' OR 1=1 --") == []
+    first = repo.list_dictionary_namespaces(model, "source", limit=1)
+    second = repo.list_dictionary_namespaces(model, "source", after_id=first[0]["id"])
+    assert {r["id"] for r in first + second} == {source, ns}

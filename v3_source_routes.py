@@ -110,14 +110,24 @@ def source_manager_blueprint(repository, *, model_id, identity, authorize):
             raise ValueError("Incomplete cursor")
         return (int(a) if integer else a, b)
 
+    def selected_scope():
+        namespace_id = request.args.get("namespace") or None
+        if namespace_id is None:
+            return None
+        scope = repository.get_dictionary_namespace(model_id, "source", namespace_id)
+        if scope is None:
+            abort(404)
+        return scope
+
     def search():
         query = request.args.get("q", "")
-        namespace_id = request.args.get("namespace") or None
+        scope = selected_scope()
+        namespace_id = scope["id"] if scope else None
         after = cursor("after_name", "after_id")
         rows = service.search(actor=g.qb13_actor, model_id=model_id, layer="source",
                               query=query, namespace_id=namespace_id,
                               after=after, limit=PAGE_SIZE)
-        return query, namespace_id, rows
+        return query, scope, rows
 
     def detail(object_id):
         value = repository.dictionary_detail(
@@ -130,21 +140,34 @@ def source_manager_blueprint(repository, *, model_id, identity, authorize):
 
     @bp.get(base)
     def screen():
-        query, namespace_id, objects = search()
+        query, scope, objects = search()
+        namespace_id = scope["id"] if scope else None
         selected = request.args.get("object")
         selected_detail = detail(selected) if selected else None
+        if scope and selected_detail and selected_detail["object"]["namespace_id"] != namespace_id:
+            abort(404)
         return render_template("v3_sources.html", query=query, namespace_id=namespace_id,
-                               objects=objects, detail=selected_detail,
+                               scope=scope, objects=objects, detail=selected_detail,
                                can_write=can_write(), page_size=PAGE_SIZE)
+
+    @bp.get(base + "/scopes")
+    def scopes():
+        scope_query = request.args.get("scope_q", "")
+        namespaces = repository.list_dictionary_namespaces(
+            model_id, "source", query=scope_query,
+            after_id=request.args.get("after_namespace"), limit=PAGE_SIZE)
+        return render_template("v3_source_scopes.html", namespaces=namespaces,
+                               scope_query=scope_query, page_size=PAGE_SIZE)
 
     @bp.get(base + "/new")
     def new_object():
         if not can_write():
             abort(403)
-        namespaces = repository.list_dictionary_namespaces(
+        scope = selected_scope()
+        namespaces = [scope] if scope else repository.list_dictionary_namespaces(
             model_id, "source", after_id=request.args.get("after_namespace"), limit=PAGE_SIZE)
         return render_template("v3_source_create.html", namespaces=namespaces,
-                               page_size=PAGE_SIZE)
+                               selected_scope=scope, page_size=PAGE_SIZE)
 
     @bp.get(base + "/api/objects")
     def objects():

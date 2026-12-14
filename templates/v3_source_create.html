@@ -31,9 +31,10 @@
         <select id="qb13-create-namespace" required>
           <option value="">Choose a namespace</option>
           {% for ns in namespaces %}
-          <option value="{{ ns.id }}">{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog or '(no catalog)' }} / {{ ns.schema_name or '(no schema)' }}{% if ns.module %} / {{ ns.module }}{% endif %} · {{ ns.assignment }}</option>
+          <option value="{{ ns.id }}" {% if selected_scope and ns.id == selected_scope.id %}selected{% endif %}>{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog or '(no catalog)' }} / {{ ns.schema_name or '(no schema)' }}{% if ns.module %} / {{ ns.module }}{% endif %} · {{ ns.assignment }}</option>
           {% endfor %}
         </select>
+        {% if selected_scope %}<p><a href="{{ url_for('v3_sources.new_object') }}">Choose another namespace</a></p>{% endif %}
         <label for="qb13-create-name">Technical name</label>
         <input id="qb13-create-name" required maxlength="512">
         <label for="qb13-create-kind">Object type</label>
@@ -46,7 +47,7 @@
       <div class="qb13-actions">
         <button type="submit" class="primary" id="qb13-create-review" disabled>Review new object</button>
         <button type="button" class="primary" id="qb13-create-save" disabled>Create reviewed object</button>
-        <a href="{{ url_for('v3_sources.screen') }}" class="button-link secondary">Cancel</a>
+        <a href="{{ url_for('v3_sources.screen', namespace=selected_scope.id if selected_scope else none) }}" class="button-link secondary">Cancel</a>
       </div>
     </form>
     <section id="qb13-create-preview" hidden aria-labelledby="qb13-create-preview-title">

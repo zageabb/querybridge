@@ -113,6 +113,7 @@
       const result = await request(root.dataset.createUrl, reviewed);
       const next = route(root.dataset.screenUrl);
       next.searchParams.set("object", result.object.id);
+      next.searchParams.set("namespace", result.object.namespace_id);
       finished = true; dirty = false;
       status.textContent = "Created. Opening stored metadata.";
       location.assign(next.href);

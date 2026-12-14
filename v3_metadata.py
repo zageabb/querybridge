@@ -328,7 +328,9 @@ class MetadataRepository(Protocol):
 
 
     def list_dictionary_namespaces(self, model_id: str, layer: str, *,
-                                   after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+                                   query: str = "", after_id: str | None = None,
+                                   limit: int = 50) -> list[dict]: ...
+    def get_dictionary_namespace(self, model_id: str, layer: str, namespace_id: str) -> dict | None: ...
 
 
 class SQLiteMetadataRepository:
@@ -1010,14 +1012,29 @@ class SQLiteMetadataRepository:
             return {"object": dict(row), "fields": fields}
 
 
-    def list_dictionary_namespaces(self, model_id, layer, *, after_id=None, limit=50):
-        """Model/layer-scoped directory including empty namespaces."""
+    def list_dictionary_namespaces(self, model_id, layer, *, query="", after_id=None, limit=50):
+        """Model/layer-scoped directory including empty namespaces, literal search."""
         cursor = directory_page(limit, after_id)
+        query = key(query, allow_empty=True)
         with self._connection(read_only=True) as conn:
             return [dict(r) for r in conn.execute(
                 """SELECT n.*,s.technical_key AS system_key,i.technical_key AS instance_key
                    FROM v3_namespace n
                    JOIN v3_instance i ON i.model_id=n.model_id AND i.id=n.instance_id
                    JOIN v3_system s ON s.model_id=i.model_id AND s.id=i.system_id
-                   WHERE n.model_id=? AND n.layer=? AND n.id>? ORDER BY n.id LIMIT ?""",
-                (canonical_uuid(model_id), directory_layer(layer), cursor, limit))]
+                   WHERE n.model_id=? AND n.layer=? AND n.id>?
+                     AND (?='' OR instr(s.technical_key,?)>0 OR instr(i.technical_key,?)>0
+                          OR instr(n.catalog,?)>0 OR instr(n.schema_name,?)>0 OR instr(n.module,?)>0)
+                   ORDER BY n.id LIMIT ?""",
+                (canonical_uuid(model_id), directory_layer(layer), cursor, *([query] * 6), limit))]
+
+    def get_dictionary_namespace(self, model_id, layer, namespace_id):
+        with self._connection(read_only=True) as conn:
+            row = conn.execute(
+                """SELECT n.*,s.technical_key AS system_key,i.technical_key AS instance_key
+                   FROM v3_namespace n
+                   JOIN v3_instance i ON i.model_id=n.model_id AND i.id=n.instance_id
+                   JOIN v3_system s ON s.model_id=i.model_id AND s.id=i.system_id
+                   WHERE n.model_id=? AND n.layer=? AND n.id=?""",
+                (canonical_uuid(model_id), directory_layer(layer), canonical_uuid(namespace_id))).fetchone()
+            return None if row is None else dict(row)
