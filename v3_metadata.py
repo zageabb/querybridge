@@ -313,6 +313,15 @@ class MetadataRepository(Protocol):
                                  actor: str) -> tuple[MetadataObject, list[MetadataField]]: ...
 
 
+    def preview_dictionary_edit(self, model_id: str, layer: str, object_id: str, *,
+                                expected_revision: int, technical_key: str | None = None,
+                                field_edits: list[dict]) -> dict: ...
+    def commit_dictionary_edit(self, model_id: str, layer: str, object_id: str, *,
+                               expected_revision: int, technical_key: str | None = None,
+                               field_edits: list[dict], preview_digest: str,
+                               actor: str) -> dict: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -832,3 +841,128 @@ class SQLiteMetadataRepository:
                     (f.id, model_id, obj.id, *(getattr(f, name) for name in FIELD_ATTRIBUTES), 0))
                 self._audit(conn, model_id, "field", f.id, "create", actor, None, vars(f))
         return obj, records
+
+
+    @staticmethod
+    def _dictionary_edit_plan(conn, model_id, layer, object_id, expected_revision,
+                              technical_key, field_edits):
+        model_id, object_id = canonical_uuid(model_id), canonical_uuid(object_id)
+        layer = directory_layer(layer)
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Nonnegative object revision required")
+        if not isinstance(field_edits, list) or len(field_edits) > 10000:
+            raise ValueError("Expected a list of at most 10000 field edits")
+        row = conn.execute(
+            """SELECT o.* FROM v3_object o JOIN v3_namespace n
+               ON n.model_id=o.model_id AND n.id=o.namespace_id
+               WHERE o.model_id=? AND o.id=? AND n.layer=?
+                 AND o.kind IN ('table','view')""",
+            (model_id, object_id, layer)).fetchone()
+        if row is None:
+            raise StoreError("Object not found in selected dictionary")
+        before = dict(row)
+        if before["revision"] != expected_revision:
+            raise StaleRevision("Object changed since read")
+        name = before["technical_key"] if technical_key is None else key(technical_key)
+        if conn.execute(
+            """SELECT 1 FROM v3_object WHERE model_id=? AND namespace_id=?
+               AND technical_key=? AND id<>?""",
+            (model_id, before["namespace_id"], name, object_id)).fetchone():
+            raise StoreError("Object technical key already exists")
+        after = {**before, "technical_key": name,
+                 "revision": expected_revision + int(name != before["technical_key"])}
+        seen, proposed_names, edits = set(), set(), []
+        for edit in field_edits:
+            if not isinstance(edit, dict) or set(edit) != {
+                "field_id", "expected_revision", "changes"
+            }:
+                raise ValueError("Invalid field edit")
+            field_id = canonical_uuid(edit["field_id"])
+            revision, changes = edit["expected_revision"], edit["changes"]
+            if field_id in seen:
+                raise ValueError("Duplicate field edit")
+            seen.add(field_id)
+            if type(revision) is not int or revision < 0:
+                raise ValueError("Nonnegative field revision required")
+            if (not isinstance(changes, dict) or not changes
+                    or set(changes) - set(FIELD_ATTRIBUTES)):
+                raise ValueError("Only field metadata attributes may be edited")
+            field_row = conn.execute(
+                """SELECT * FROM v3_field WHERE model_id=? AND object_id=? AND id=?""",
+                (model_id, object_id, field_id)).fetchone()
+            if field_row is None:
+                raise StoreError("Field not found in selected object")
+            old = field_record(field_row)
+            if old["revision"] != revision:
+                raise StaleRevision("Field changed since read")
+            values = field_values({**{attr: old[attr] for attr in FIELD_ATTRIBUTES}, **changes})
+            field_name = values["technical_key"]
+            if field_name in proposed_names:
+                raise StoreError("Duplicate proposed field technical key")
+            proposed_names.add(field_name)
+            # Deliberately refuse renaming onto any currently occupied name,
+            # including swaps. Avoid implicit temporary names or ordering effects.
+            if conn.execute(
+                """SELECT 1 FROM v3_field WHERE model_id=? AND object_id=?
+                   AND technical_key=? AND id<>?""",
+                (model_id, object_id, field_name, field_id)).fetchone():
+                raise StoreError("Field technical key already exists")
+            changed = any(values[attr] != old[attr] for attr in FIELD_ATTRIBUTES)
+            new = {**old, **values, "revision": revision + int(changed)}
+            edits.append({"before": old, "after": new})
+        return {"version": 1, "model_id": model_id, "layer": layer,
+                "object": {"before": before, "after": after},
+                "fields": sorted(edits, key=lambda item: item["before"]["id"])}
+
+    @staticmethod
+    def _dictionary_edit_digest(plan):
+        return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=True,
+                                         separators=(",", ":")).encode()).hexdigest()
+
+    def preview_dictionary_edit(self, model_id, layer, object_id, *,
+                                expected_revision, technical_key=None, field_edits):
+        """Read-only preview of explicitly selected existing metadata records."""
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._dictionary_edit_plan(conn, model_id, layer, object_id,
+                                              expected_revision, technical_key, field_edits)
+        return {"plan": plan, "preview_digest": self._dictionary_edit_digest(plan)}
+
+    def commit_dictionary_edit(self, model_id, layer, object_id, *,
+                               expected_revision, technical_key=None, field_edits,
+                               preview_digest, actor):
+        """Recompute preview under write lock; apply exact reviewed changes atomically."""
+        key(actor)
+        if not isinstance(preview_digest, str) or len(preview_digest) != 64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._dictionary_edit_plan(conn, model_id, layer, object_id,
+                                              expected_revision, technical_key, field_edits)
+            if self._dictionary_edit_digest(plan) != preview_digest:
+                raise StaleRevision("Preview differs from current edit plan")
+            before, after = plan["object"]["before"], plan["object"]["after"]
+            object_changed = before != after
+            if object_changed:
+                if conn.execute(
+                    """UPDATE v3_object SET technical_key=?,revision=?
+                       WHERE model_id=? AND id=? AND revision=?""",
+                    (after["technical_key"], after["revision"], model_id,
+                     object_id, before["revision"])).rowcount != 1:
+                    raise StaleRevision("Object changed since preview")
+                self._audit(conn, model_id, "object", object_id, "rename", actor, before, after)
+            changed_fields = 0
+            for edit in plan["fields"]:
+                old, new = edit["before"], edit["after"]
+                if old == new:
+                    continue
+                if conn.execute(
+                    """UPDATE v3_field SET technical_key=?,display_name=?,data_type=?,
+                       nullable=?,ordinal_position=?,description=?,expression=?,revision=?
+                       WHERE model_id=? AND object_id=? AND id=? AND revision=?""",
+                    (*(new[attr] for attr in FIELD_ATTRIBUTES), new["revision"], model_id,
+                     object_id, old["id"], old["revision"])).rowcount != 1:
+                    raise StaleRevision("Field changed since preview")
+                self._audit(conn, model_id, "field", old["id"], "update", actor, old, new)
+                changed_fields += 1
+            return {"object": after, "fields": [item["after"] for item in plan["fields"]],
+                    "object_changed": object_changed, "changed_fields": changed_fields}
