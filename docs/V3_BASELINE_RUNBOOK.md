@@ -14,3 +14,6 @@ Exit 2: input cannot be inspected. Do not initialize or overwrite it.
 The script deliberately does not read snapshot JSON or claim all legacy snapshots have identical contents; the format-1 coverage flag describes current serializer capability. Keep the original database and its backup. No automatic remediation.
 
 Run synthetic tests via the registered ForgeBridge full pytest plan (includes tests/test_v3_baseline_inventory.py), plus normal hosted workflows when available. Independent exact-head status is required before merge; test counts and actual local inventory pending. PostgreSQL evaluation targets and decision criteria are in V3_001_ARCHITECTURE_ADR.md. No PostgreSQL benchmark has yet run. No connection information is needed until the disposable comparison environment is planned.
+
+
+For protected-copy backup/restore comparison and count-only reconciliation, see [V3_LEGACY_RECOVERY.md](V3_LEGACY_RECOVERY.md). The JSON snapshot cannot substitute for a complete legacy database backup.
