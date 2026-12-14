@@ -418,6 +418,14 @@ class MetadataRepository(Protocol):
                                 after_id: str | None = None, limit: int = 50) -> list[dict]: ...
 
 
+    def preview_warehouse_chain(self, model_id: str, namespace_id: str, technical_key: str,
+                                kind: str, upstream_object_id: str, expected_upstream_revision: int,
+                                mappings: list[dict]) -> dict: ...
+    def commit_warehouse_chain(self, model_id: str, namespace_id: str, technical_key: str,
+                               kind: str, upstream_object_id: str, expected_upstream_revision: int,
+                               mappings: list[dict], *, preview_digest: str, actor: str) -> dict: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -1139,7 +1147,8 @@ class SQLiteMetadataRepository:
 
     @staticmethod
     def _projection_context(conn, model_id, namespace_id, technical_key, kind,
-                            source_object_id, expected_source_revision):
+                            source_object_id, expected_source_revision, *, upstream_layer="source"):
+        upstream_layer = directory_layer(upstream_layer)
         model_id = canonical_uuid(model_id)
         namespace_id = canonical_uuid(namespace_id)
         source_object_id = canonical_uuid(source_object_id)
@@ -1160,10 +1169,10 @@ class SQLiteMetadataRepository:
         source = conn.execute(
             """SELECT o.*,n.layer,n.assignment FROM v3_object o JOIN v3_namespace n
                ON n.model_id=o.model_id AND n.id=o.namespace_id
-               WHERE o.model_id=? AND o.id=? AND n.layer='source'
-                 AND o.kind IN ('table','view')""", (model_id, source_object_id)).fetchone()
-        if source is None:
-            raise StoreError("Source object not found in selected model")
+               WHERE o.model_id=? AND o.id=? AND n.layer=?
+                 AND o.kind IN ('table','view')""", (model_id, source_object_id, upstream_layer)).fetchone()
+        if source is None or (upstream_layer == "warehouse" and source["assignment"] != "assigned"):
+            raise StoreError("Eligible upstream object not found in selected model")
         if source["revision"] != expected_source_revision:
             raise StaleRevision("Source object changed since selection")
         return {"version": 1, "model_id": model_id, "source_object": dict(source),
@@ -1322,10 +1331,11 @@ class SQLiteMetadataRepository:
 
     @staticmethod
     def _derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
-                                 source_object_id, expected_source_revision, mappings):
+                                 source_object_id, expected_source_revision, mappings,
+                                 *, upstream_layer="source"):
         plan = SQLiteMetadataRepository._projection_context(
             conn, model_id, namespace_id, technical_key, kind,
-            source_object_id, expected_source_revision)
+            source_object_id, expected_source_revision, upstream_layer=upstream_layer)
         if not isinstance(mappings, list) or not 1 <= len(mappings) <= 1000:
             raise ValueError("Define between 1 and 1000 destination fields")
         aliases, fields = set(), []
@@ -1386,7 +1396,10 @@ class SQLiteMetadataRepository:
                               "description": None, "expression": expression}
             fields.append({"kind": mode, "inputs": originals,
                            "destination": field_values(attributes)})
-        return {**plan, "version": 2, "fields": fields,
+        if upstream_layer == "warehouse":
+            SQLiteMetadataRepository._validate_upstream_graph(
+                conn, model_id, {item["id"] for field in fields for item in field["inputs"]})
+        return {**plan, "version": 3 if upstream_layer == "warehouse" else 2, "fields": fields,
                 "expression_validation": "metadata_only_not_parsed_or_executed"}
 
     def preview_derived_projection(self, model_id, namespace_id, technical_key, kind,
@@ -1411,7 +1424,7 @@ class SQLiteMetadataRepository:
             return self._persist_projection(conn, plan, actor)
 
     def list_projection_lineage(self, model_id, target_object_id, *, after_id=None, limit=50):
-        """Page complete mappings, never partial input lists; same-model source lineage only."""
+        """Page complete mappings; upstream may be source or warehouse in the same model."""
         cursor = directory_page(limit, after_id)
         model_id, target_object_id = canonical_uuid(model_id), canonical_uuid(target_object_id)
         with self._connection(read_only=True) as conn:
@@ -1429,12 +1442,14 @@ class SQLiteMetadataRepository:
                 mapping["inputs"] = [dict(row) for row in conn.execute(
                     """SELECT li.ordinal_position,li.source_field_id,li.source_revision,
                               f.technical_key AS source_name,f.revision AS current_source_revision,
-                              o.id AS source_object_id,o.technical_key AS source_object_name
+                              o.id AS source_object_id,o.technical_key AS source_object_name,
+                              n.layer AS source_layer,n.catalog AS source_catalog,
+                              n.schema_name AS source_schema,n.instance_id AS source_instance_id
                        FROM v3_lineage_input li
                        JOIN v3_field f ON f.model_id=li.model_id AND f.id=li.source_field_id
                        JOIN v3_object o ON o.model_id=f.model_id AND o.id=f.object_id
                        JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
-                       WHERE li.model_id=? AND li.lineage_id=? AND n.layer='source'
+                       WHERE li.model_id=? AND li.lineage_id=? AND n.layer IN ('source','warehouse')
                        ORDER BY li.ordinal_position""", (model_id, mapping["id"]))]
                 count = conn.execute(
                     "SELECT count(*) FROM v3_lineage_input WHERE model_id=? AND lineage_id=?",
@@ -1446,3 +1461,82 @@ class SQLiteMetadataRepository:
                     item["source_revision"] != item["current_source_revision"]
                     for item in mapping["inputs"])
             return mappings
+
+
+    @staticmethod
+    def _validate_upstream_graph(conn, model_id, roots):
+        """Iterative DFS over selected ancestors; reject cycles and malformed edges.
+
+        Unmapped warehouse fields are permitted as explicitly captured physical
+        fields; absence of recorded lineage is not evidence of ultimate origin.
+        No arbitrary existing-target edit is allowed by the chain API.
+        """
+        active, done = set(), set()
+        edges = 0
+        for root in sorted(roots):
+            stack = [(root, False)]
+            while stack:
+                identifier, leaving = stack.pop()
+                if leaving:
+                    active.remove(identifier)
+                    done.add(identifier)
+                    continue
+                if identifier in active:
+                    raise StoreError("Circular upstream lineage")
+                if identifier in done:
+                    continue
+                if len(done) + len(active) >= 20000:
+                    raise StoreError("Upstream lineage exceeds validation limit")
+                field = conn.execute(
+                    """SELECT n.layer,n.assignment,o.kind FROM v3_field f
+                       JOIN v3_object o ON o.model_id=f.model_id AND o.id=f.object_id
+                       JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                       WHERE f.model_id=? AND f.id=?""", (model_id, identifier)).fetchone()
+                if (field is None or field["layer"] not in ("source", "warehouse")
+                        or field["kind"] not in ("table", "view")):
+                    raise StoreError("Unsupported upstream lineage endpoint")
+                mapping = conn.execute(
+                    "SELECT id,kind FROM v3_lineage WHERE model_id=? AND target_field_id=?",
+                    (model_id, identifier)).fetchone()
+                active.add(identifier)
+                stack.append((identifier, True))
+                if mapping is None:
+                    continue
+                if field["layer"] != "warehouse":
+                    raise StoreError("Source fields cannot have upstream mappings in this workflow")
+                inputs = conn.execute(
+                    """SELECT ordinal_position,source_field_id FROM v3_lineage_input
+                       WHERE model_id=? AND lineage_id=? ORDER BY ordinal_position""",
+                    (model_id, mapping["id"])).fetchall()
+                if (not 1 <= len(inputs) <= 64
+                        or (mapping["kind"] == "direct" and len(inputs) != 1)
+                        or [r["ordinal_position"] for r in inputs] != list(range(1,len(inputs)+1))):
+                    raise StoreError("Incomplete or invalid upstream mapping")
+                edges += len(inputs)
+                if edges > 100000:
+                    raise StoreError("Upstream lineage exceeds edge validation limit")
+                stack.extend((r["source_field_id"], False) for r in reversed(inputs))
+
+    def preview_warehouse_chain(self, model_id, namespace_id, technical_key, kind,
+                                upstream_object_id, expected_upstream_revision, mappings):
+        """Read-only warehouse-to-new-warehouse projection; no inferred joins."""
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._derived_projection_plan(
+                conn, model_id, namespace_id, technical_key, kind, upstream_object_id,
+                expected_upstream_revision, mappings, upstream_layer="warehouse")
+        return {"plan": plan, "preview_digest": self._dictionary_edit_digest(plan)}
+
+    def commit_warehouse_chain(self, model_id, namespace_id, technical_key, kind,
+                               upstream_object_id, expected_upstream_revision, mappings,
+                               *, preview_digest, actor):
+        key(actor)
+        if not isinstance(preview_digest, str) or len(preview_digest) != 64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._derived_projection_plan(
+                conn, model_id, namespace_id, technical_key, kind, upstream_object_id,
+                expected_upstream_revision, mappings, upstream_layer="warehouse")
+            if self._dictionary_edit_digest(plan) != preview_digest:
+                raise StaleRevision("Projection differs from reviewed plan")
+            return self._persist_projection(conn, plan, actor)

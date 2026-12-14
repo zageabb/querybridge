@@ -105,3 +105,20 @@ class WarehouseProjection(DictionaryAuthoring):
         self._projection_access(actor, model_id, write=False)
         return self._repository.list_projection_lineage(
             model_id, target_object_id, after_id=after_id, limit=limit)
+
+
+    def preview_chain(self, *, actor, model_id, namespace_id, technical_key, kind,
+                      upstream_object_id, expected_upstream_revision, mappings):
+        # Source read remains required because ancestor validation traverses
+        # source metadata as well as warehouse metadata.
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.preview_warehouse_chain(
+            model_id, namespace_id, technical_key, kind, upstream_object_id,
+            expected_upstream_revision, mappings)
+
+    def commit_chain(self, *, actor, model_id, namespace_id, technical_key, kind,
+                     upstream_object_id, expected_upstream_revision, mappings, preview_digest):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.commit_warehouse_chain(
+            model_id, namespace_id, technical_key, kind, upstream_object_id,
+            expected_upstream_revision, mappings, preview_digest=preview_digest, actor=actor)
