@@ -262,6 +262,51 @@ def browser_acceptance(browser, expect, output):
             page.get_by_role("link", name="All source namespaces", exact=True).click()
             expect(page.locator(".qb13-object-list li")).to_have_count(4)
             checks[current] = True
+
+            current = "B15_direct_warehouse_projection"
+            warehouse_path = "/design/databricks"
+            page.goto(origin + warehouse_path)
+            page.get_by_role("link", name="New warehouse object").click()
+            page.locator("#qb14-source-search").fill("ORDERS")
+            page.get_by_role("button", name="Search sources").click()
+            expect(page.locator(".qb13-object-list li")).to_have_count(1)
+            page.locator(".qb13-object-list a").first.click()
+            expect(page.locator("#qb14-inputs")).to_be_enabled()
+            page.locator("#qb14-namespace").select_option(fixture["warehouse_namespace"])
+            page.locator("#qb14-name").fill("ORDER_SUMMARY")
+            page.locator("#qb14-filter").fill("ORDER_ID")
+            page.locator("#qb14-select").click()
+            expect(page.locator("#qb14-count")).to_have_text("1 selected")
+            page.locator("#qb14-filter").fill("")
+            first = page.locator(".qb14-field").filter(has_text="ORDER_ID")
+            first.locator("[data-alias]").fill("ORDER_KEY")
+            second = page.locator(".qb14-field").filter(has_text="NET_AMOUNT")
+            second.locator("[data-select]").check()
+            second.locator("[data-alias]").fill("NET_VALUE")
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review")).to_be_visible()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("ORDER_KEY")
+            assert repo.search_dictionary_objects(model, "warehouse", query="ORDER_SUMMARY") == []
+            second.locator("[data-alias]").fill("ORDER_VALUE")
+            expect(page.locator("#qb14-save")).to_be_disabled()
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("ORDER_VALUE")
+            for width in (1440, 1280, 1024, 768, 390):
+                page.set_viewport_size({"width": width, "height": 920})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                if width in (1440, 390):
+                    page.screenshot(path=str(output / ("qb14-" + str(width) + ".png")), full_page=True)
+            page.locator("#qb14-save").click()
+            expect(page.locator("#qb14-target-heading")).to_have_text("ORDER_SUMMARY")
+            expect(page.locator("#qb14-lineage")).to_contain_text("ORDERS.ORDER_ID")
+            expect(page.locator("#qb14-lineage")).to_contain_text("ORDER_VALUE")
+            created = repo.search_dictionary_objects(model, "warehouse", query="ORDER_SUMMARY")
+            assert len(created) == 1
+            assert len(repo.list_direct_lineage(model, created[0].id)) == 2
+            viewer.goto(origin + warehouse_path + "?object=" + created[0].id)
+            expect(viewer.locator("#qb14-lineage")).to_contain_text("ORDER_KEY")
+            expect(viewer.get_by_role("link", name="New warehouse object")).to_have_count(0)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -273,7 +318,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 13 and all(checks.values()),
+                "passed": len(checks) == 14 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -299,7 +344,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 13 automated synthetic Chromium acceptance groups")
+    print("PASS: 14 automated synthetic Chromium acceptance groups")
     return 0
 
 

@@ -16,6 +16,7 @@ from werkzeug.serving import make_server
 
 from v3_metadata import SQLiteMetadataRepository
 from v3_source_routes import source_manager_blueprint
+from v3_databricks_routes import databricks_designer_blueprint
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 5186
@@ -84,7 +85,7 @@ def synthetic_host():
             return None
 
         def authorize(user, model_id, layer, operation):
-            return (user in passwords and model_id == model and layer == "source"
+            return (user in passwords and model_id == model and layer in ("source", "warehouse")
                     and (operation == "read" or (user == "editor" and operation == "write")))
 
         @app.before_request
@@ -106,9 +107,12 @@ def synthetic_host():
 
         app.register_blueprint(source_manager_blueprint(
             repo, model_id=model, identity=identity, authorize=authorize))
+        app.register_blueprint(databricks_designer_blueprint(
+            repo, model_id=model, identity=identity, authorize=authorize))
         yield app, passwords, {
             "model": model, "orders": orders.id, "amount": fields[1].id,
-            "warehouse": hidden.id, "foreign": foreign.id, "repo": repo,
+            "warehouse": hidden.id, "warehouse_namespace": warehouse,
+            "foreign": foreign.id, "repo": repo,
         }
 
 
@@ -128,6 +132,7 @@ def main(argv=None):
         try:
             print("SYNTHETIC QB-13 TEST ONLY — no live database or UDA registration", flush=True)
             print(f"Open http://127.0.0.1:{args.port}{BASE}", flush=True)
+            print(f"Databricks Designer: http://127.0.0.1:{args.port}/design/databricks", flush=True)
             print("Temporary credentials (do not paste into logs or chat):", flush=True)
             for role, password in passwords.items():
                 print(f"  {role}: {password}", flush=True)
