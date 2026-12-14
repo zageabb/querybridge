@@ -307,6 +307,50 @@ def browser_acceptance(browser, expect, output):
             expect(viewer.locator("#qb14-lineage")).to_contain_text("ORDER_KEY")
             expect(viewer.get_by_role("link", name="New warehouse object")).to_have_count(0)
             checks[current] = True
+
+            current = "B16_calculated_warehouse_projection"
+            page.goto(origin + warehouse_path + "/new?source=" + fixture["orders"])
+            expect(page.locator("#qb14-inputs")).to_be_enabled()
+            page.locator("#qb14-namespace").select_option(fixture["warehouse_namespace"])
+            page.locator("#qb14-name").fill("CALCULATED_ORDERS")
+            page.locator(".qb14-field").filter(has_text="ORDER_ID").locator("[data-select]").check()
+            page.locator("#qb14-add-calculated").click()
+            card = page.locator(".qb14-calculated").first
+            card.locator("[data-derived-name]").fill("ADJUSTED_AMOUNT")
+            card.locator("[data-derived-type]").fill("DECIMAL(20,2)")
+            card.locator("[data-derived-expression]").fill("NET_AMOUNT + ORDER_ID")
+            card.locator("[data-input-field]").first.select_option(fixture["amount"])
+            source_fields = repo.list_fields(model, fixture["orders"])
+            order_id = next(f.id for f in source_fields if f.technical_key == "ORDER_ID")
+            card.locator("[data-add-input]").click()
+            card.locator("[data-input-field]").nth(1).select_option(order_id)
+            card.locator("[data-up]").nth(1).click()
+            expect(card.locator("[data-input-field]").first).to_have_value(order_id)
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("documentation only")
+            expect(page.locator("#qb14-save")).to_be_enabled()
+            assert repo.search_dictionary_objects(model, "warehouse", query="CALCULATED_ORDERS") == []
+            card.locator("[data-derived-expression]").fill("NET_AMOUNT * 2")
+            expect(page.locator("#qb14-save")).to_be_disabled()
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("NET_AMOUNT * 2")
+            for width in (1440, 1280, 1024, 768, 390):
+                page.set_viewport_size({"width": width, "height": 920})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                if width in (1440, 390):
+                    page.screenshot(path=str(output / ("qb14-calculated-" + str(width) + ".png")), full_page=True)
+            page.locator("#qb14-save").click()
+            expect(page.locator("#qb14-target-heading")).to_have_text("CALCULATED_ORDERS")
+            expect(page.locator("#qb14-lineage")).to_contain_text("NET_AMOUNT * 2")
+            created = repo.search_dictionary_objects(model, "warehouse", query="CALCULATED_ORDERS")
+            assert len(created) == 1
+            lineage = repo.list_projection_lineage(model, created[0].id)
+            derived = next(item for item in lineage if item["kind"] == "derived")
+            assert [item["source_field_id"] for item in derived["inputs"]] == [order_id, fixture["amount"]]
+            viewer.goto(origin + warehouse_path + "?object=" + created[0].id)
+            expect(viewer.locator("#qb14-lineage")).to_contain_text("ADJUSTED_AMOUNT")
+            expect(viewer.get_by_role("link", name="New warehouse object")).to_have_count(0)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -318,7 +362,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 14 and all(checks.values()),
+                "passed": len(checks) == 15 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -344,7 +388,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 14 automated synthetic Chromium acceptance groups")
+    print("PASS: 15 automated synthetic Chromium acceptance groups")
     return 0
 
 

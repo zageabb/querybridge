@@ -91,3 +91,55 @@ def test_both_read_grants_required_and_revocation():
         grants.remove(("warehouse", "write"))
         assert client.get(BASE).status_code == 200
         assert client.post(BASE + "/api/commit", json=data, headers=headers).status_code == 403
+
+
+def test_derived_routes_and_grouped_lineage():
+    with synthetic_host() as (app, passwords, fixture):
+        client = app.test_client()
+        e, v = auth("editor", passwords["editor"]), auth("viewer", passwords["viewer"])
+        data = draft(fixture)
+        selections = data.pop("selections")
+        inputs = [{k: value for k, value in field.items() if k != "technical_key"} for field in selections]
+        data["mappings"] = [
+            {"kind": "direct", "technical_key": "ID_ALIAS", "inputs": [inputs[0]]},
+            {"kind": "derived", "technical_key": "TOTAL", "inputs": inputs,
+             "expression": "<script>alert(1)</script>", "data_type": "DECIMAL", "nullable": None}]
+        path = BASE + "/api/derived"
+        assert client.post(path + "/preview", headers=e, json=data).status_code == 403
+        e["X-CSRF-Token"] = client.get(BASE + "/api/session", headers=e).json["csrf_token"]
+        assert client.post(path + "/preview", headers=e, json={**data, "model_id": fixture["model"]}).status_code == 400
+        preview = client.post(path + "/preview", headers=e, json=data)
+        assert preview.status_code == 200
+        data["preview_digest"] = preview.json["preview_digest"]
+        assert client.post(path + "/commit", headers={**v, "X-CSRF-Token": e["X-CSRF-Token"]}, json=data).status_code == 403
+        result = client.post(path + "/commit", headers=e, json=data)
+        assert result.status_code == 201
+        page = client.get(BASE, headers=v, query_string={"object": result.json["object"]["id"]})
+        assert b"TOTAL" in page.data and b"Calculated" in page.data
+        assert b"ORDERS.ORDER_ID" in page.data and b"ORDERS.NET_AMOUNT" in page.data
+        assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in page.data
+        assert b"<script>alert(1)</script>" not in page.data
+        assert b"not executed or SQL-validated" in page.data
+
+
+def test_calculated_editor_prefix_and_stale_input():
+    with synthetic_host() as (app, passwords, fixture):
+        client = app.test_client()
+        e = auth("editor", passwords["editor"])
+        page = client.get(BASE + "/new", query_string={"source": fixture["orders"]}, headers=e,
+                          environ_overrides={"SCRIPT_NAME": "/apps/querybridge"})
+        assert b"/apps/querybridge/design/databricks/api/derived/preview" in page.data
+        assert b"qb14-calculated-template" in page.data
+        e["X-CSRF-Token"] = client.get(BASE + "/api/session", headers=e).json["csrf_token"]
+        data = draft(fixture)
+        inputs = [{k: v for k, v in field.items() if k != "technical_key"} for field in data.pop("selections")]
+        data["mappings"] = [{"kind": "derived", "technical_key": "TOTAL", "inputs": inputs,
+                             "expression": "NET_AMOUNT", "data_type": "DECIMAL", "nullable": None}]
+        preview = client.post(BASE + "/api/derived/preview", json=data, headers=e)
+        assert preview.status_code == 200
+        field = inputs[1]
+        fixture["repo"].update_field(fixture["model"], field["source_field_id"], actor="setup",
+                                     expected_revision=field["expected_revision"], changes={"description": "Changed"})
+        data["preview_digest"] = preview.json["preview_digest"]
+        assert client.post(BASE + "/api/derived/commit", json=data, headers=e).status_code == 409
+        assert fixture["repo"].search_dictionary_objects(fixture["model"], "warehouse", query="PROJECTED") == []

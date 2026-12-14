@@ -134,7 +134,7 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
         selected = request.args.get("object")
         detail = get_detail("warehouse", selected,
                             after=cursor("after_position", "after_field", integer=True)) if selected else None
-        lineage = service.lineage(actor=g.qb14_actor, model_id=model_id,
+        lineage = service.projection_lineage(actor=g.qb14_actor, model_id=model_id,
                                   target_object_id=selected,
                                   after_id=request.args.get("after_lineage"), limit=PAGE_SIZE) if selected else []
         return render_template("v3_databricks.html", query=query, objects=objects,
@@ -188,5 +188,19 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
     def commit():
         data = checked_json((*required_projection, "preview_digest"))
         return jsonify(service.commit(actor=g.qb14_actor, model_id=model_id, **data)), 201
+
+
+    required_derived = ("namespace_id", "technical_key", "kind", "source_object_id",
+                        "expected_source_revision", "mappings")
+
+    @bp.post(base + "/api/derived/preview")
+    def derived_preview():
+        data = checked_json(required_derived)
+        return jsonify(service.preview_derived(actor=g.qb14_actor, model_id=model_id, **data))
+
+    @bp.post(base + "/api/derived/commit")
+    def derived_commit():
+        data = checked_json((*required_derived, "preview_digest"))
+        return jsonify(service.commit_derived(actor=g.qb14_actor, model_id=model_id, **data)), 201
 
     return bp
