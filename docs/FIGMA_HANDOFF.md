@@ -25,3 +25,8 @@ Not yet verified in actual running QueryBridge. No automated browser screenshot 
 ## V3 Source Manager (QB-13) — 2026-12-14
 
 [Desktop 1440 × 920](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=21-183) and [Mobile 390 × 844](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=21-320) draft frames added to the existing design. Synthetic data only; editable Inter text and Simple Design System button/input instances. Both Figma screenshots inspected. The current CSS is the product reference, not the external library's default control colours. See [QB-13 specification](screens/QB-13.md) for mapping, state requirements and unverified gates. Owner approval, detailed preview/add states, responsive/dark/browser QA, route security, implementation and end-user manual remain outstanding. No live app or data changed.
+
+
+## V3 Databricks Designer (QB-14) — 2026-12-14
+
+[Desktop 1440 × 920](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=24-130) and [Mobile 390 × 844](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=24-304) added to the existing design. Editable Inter text and Simple Design System button/input/checkbox instances; synthetic upstream fields and target aliases only. Both rendered Figma screenshots inspected. The product CSS remains authoritative for semantic control styling. See [QB-14 specification](screens/QB-14.md) for initial direct-projection contract and later calculated/multi-input/warehouse-to-warehouse work. Owner approval, detailed chooser/preview states, backend lineage storage, actual application screenshots and browser/accessibility acceptance outstanding. No live data or app changes.
