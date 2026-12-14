@@ -14,7 +14,7 @@
   <p class="muted">Design / Source Manager</p>
   <h1>Source Manager</h1>
   <p class="muted">Inspect source dictionaries. No source system data is changed.</p>
-  <p role="status" class="qb13-state">{{ 'Authoring access available; browser editor pending.' if can_write else 'Read-only access.' }}</p>
+  <p role="status" class="qb13-state">{{ 'Authoring access available.' if can_write else 'Read-only access.' }}</p>
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Source directory">
       <h2>Source directory</h2>
@@ -44,7 +44,51 @@
       {% if detail %}
       <h2>{{ detail.object.technical_key }}</h2>
       <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }} · {{ detail.object.kind }} · Revision {{ detail.object.revision }}</p>
-      <h3>Field definitions</h3>
+      {% if can_write %}
+      <section id="qb13-authoring" aria-label="Edit metadata"
+        data-session-url="{{ url_for('v3_sources.edit_session') }}"
+        data-preview-url="{{ url_for('v3_sources.preview', object_id=detail.object.id) }}"
+        data-commit-url="{{ url_for('v3_sources.commit', object_id=detail.object.id) }}">
+        <script type="application/json" id="qb13-original">{{ detail|tojson }}</script>
+        <p id="qb13-edit-status" role="status" aria-live="polite">Loading edit controls…</p>
+        <noscript><p>JavaScript is required for editing. You can still inspect the stored metadata below.</p></noscript>
+        <fieldset id="qb13-edit-fields" disabled>
+          <legend>Metadata draft</legend>
+          <label for="qb13-table-name">Technical table name</label>
+          <input id="qb13-table-name" maxlength="512" required>
+          <p class="muted">Edit only the fields you want to change. Blank optional values clear to unknown when changed.</p>
+          {% for field in detail.fields %}
+          <details class="qb13-field-edit" data-field-id="{{ field.id }}">
+            <summary>{{ field.technical_key }} — edit field</summary>
+            <div class="qb13-edit-grid">
+              <label>Technical name<input data-attribute="technical_key" maxlength="512" required></label>
+              <label>Display name<input data-attribute="display_name" maxlength="512"></label>
+              <label>Data type<input data-attribute="data_type" maxlength="4096"></label>
+              <label>Nullable<select data-attribute="nullable"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
+              <label>Ordinal position<input data-attribute="ordinal_position" type="number" min="0" max="2147483647" step="1" required></label>
+              <label>Description<textarea data-attribute="description" maxlength="65536" rows="2"></textarea></label>
+              <label>Expression (metadata only)<textarea data-attribute="expression" maxlength="65536" rows="2"></textarea></label>
+            </div>
+          </details>
+          {% endfor %}
+        </fieldset>
+        <div class="qb13-actions">
+          <button id="qb13-discard" class="secondary" type="button" disabled>Discard draft</button>
+          <button id="qb13-preview" class="primary" type="button" disabled>Preview changes</button>
+          <button id="qb13-save" class="primary" type="button" disabled>Save changes</button>
+          <button id="qb13-reload" class="secondary" type="button" hidden>Reload stored metadata</button>
+        </div>
+        <section id="qb13-diff" hidden aria-labelledby="qb13-diff-title">
+          <h3 id="qb13-diff-title" tabindex="-1">Review proposed changes</h3>
+          <p class="muted">Only the changes shown below will be saved.</p>
+          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Before and after values">
+            <table><thead><tr><th scope="col">Record / attribute</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="qb13-diff-rows"></tbody></table>
+          </div>
+        </section>
+      </section>
+      <script src="{{ url_for('static', filename='v3-source-editor.js') }}" defer></script>
+      {% endif %}
+      <h3>Stored field definitions</h3>
       {% if not detail.fields %}<p>No fields on this page.</p>{% endif %}
       <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Field definitions table">
         <table><thead><tr><th scope="col">Technical name</th><th scope="col">Display name</th><th scope="col">Data type</th><th scope="col">Nullable</th><th scope="col">Description</th></tr></thead>
