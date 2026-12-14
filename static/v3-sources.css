@@ -14,3 +14,17 @@
 .qb13-state { font-size:14px; }
 .qb13-page :focus-visible { outline:2px solid #175cd3; outline-offset:3px; }
 @media(max-width:768px) { .qb13-layout { grid-template-columns:minmax(0,1fr); } .qb13-layout .panel { padding:16px; } }
+
+/* Authoring drafts use native controls and existing semantic button classes. */
+#qb13-authoring { margin:16px 0 24px; }
+#qb13-edit-fields { min-width:0; padding:12px; border:1px solid #98a2b3; border-radius:8px; }
+.qb13-field-edit { padding:12px 0; border-bottom:1px solid #98a2b3; }
+.qb13-field-edit summary { cursor:pointer; overflow-wrap:anywhere; font-weight:650; padding:8px 0; }
+.qb13-edit-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; }
+.qb13-edit-grid label { min-width:0; margin:4px 0; }
+.qb13-edit-grid select { display:block; width:100%; margin-top:7px; padding:10px; font:inherit; color:inherit; background:transparent; border:1px solid #98a2b3; border-radius:8px; }
+.qb13-actions { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+.qb13-actions button:disabled { opacity:.55; cursor:not-allowed; }
+#qb13-diff td { white-space:pre-wrap; overflow-wrap:anywhere; }
+#qb13-edit-status { overflow-wrap:anywhere; }
+@media(max-width:768px) { .qb13-edit-grid { grid-template-columns:minmax(0,1fr); } }

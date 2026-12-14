@@ -126,3 +126,20 @@ def test_invalid_cursor_and_json_shape(ctx):
     headers = token(client)
     assert client.post(API + "/objects", json=[], headers=headers).status_code == 400
     assert client.post(API + "/objects", data="x", headers=headers).status_code == 415
+
+
+def test_editor_markup_and_prefix_for_writer_only(ctx):
+    client, _, _, obj, _, _, _, state, _ = ctx
+    response = client.get(BASE, query_string={"object": obj.id},
+                          environ_overrides={"SCRIPT_NAME": "/apps/querybridge"})
+    assert response.status_code == 200
+    assert b'id="qb13-authoring"' in response.data
+    assert b'id="qb13-edit-fields" disabled' in response.data
+    assert b'id="qb13-save" class="primary" type="button" disabled' in response.data
+    assert b"/apps/querybridge/static/v3-source-editor.js" in response.data
+    assert ("/apps/querybridge/design/sources/api/objects/" + obj.id + "/preview").encode() in response.data
+    assert b"<script>alert(1)</script>" not in response.data
+    state["actor"] = "viewer"
+    response = client.get(BASE, query_string={"object": obj.id})
+    assert b'id="qb13-authoring"' not in response.data
+    assert b"Stored field definitions" in response.data
