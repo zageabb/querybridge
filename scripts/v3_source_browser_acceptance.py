@@ -204,6 +204,42 @@ def browser_acceptance(browser, expect, output):
             expect(page.locator(".qb13-directory")).to_contain_text("No matching source objects.")
             expect(page.locator("#qb13-authoring")).to_have_count(0)
             checks[current] = True
+
+            current = "B13_create_table_and_fields"
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_role("link", name="Add table / view").click()
+            expect(page.locator("#qb13-create-inputs")).to_be_enabled()
+            options = page.locator("#qb13-create-namespace option")
+            expect(options).to_have_count(2)
+            page.locator("#qb13-create-namespace").select_option(index=1)
+            page.locator("#qb13-create-name").fill("NEW_TABLE")
+            page.locator("#qb13-add-field").click()
+            first = page.locator(".qb13-new-field").nth(0)
+            first.locator('[data-attr="technical_key"]').fill("ID")
+            first.locator('[data-attr="data_type"]').fill("INT")
+            first.locator('[data-attr="nullable"]').select_option("false")
+            page.locator("#qb13-add-field").click()
+            second = page.locator(".qb13-new-field").nth(1)
+            second.locator('[data-attr="technical_key"]').fill("VALUE")
+            page.locator("#qb13-create-review").click()
+            expect(page.locator("#qb13-create-preview")).to_be_visible()
+            expect(page.locator("#qb13-create-save")).to_be_enabled()
+            assert repo.search_dictionary_objects(model, "source", query="NEW_TABLE") == []
+            second.locator('[data-attr="display_name"]').fill("New value")
+            expect(page.locator("#qb13-create-save")).to_be_disabled()
+            page.locator("#qb13-create-review").click()
+            expect(page.locator("#qb13-create-preview-rows")).to_contain_text("New value")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            page.locator("#qb13-create-save").click()
+            expect(page.locator(".qb13-editor h2")).to_have_text("NEW_TABLE")
+            created = repo.search_dictionary_objects(model, "source", query="NEW_TABLE")
+            assert len(created) == 1
+            fields = repo.list_fields(model, created[0].id)
+            assert [f.technical_key for f in fields] == ["ID", "VALUE"]
+            assert fields[0].nullable is False and fields[1].display_name == "New value"
+            viewer.goto(origin + BASE)
+            expect(viewer.get_by_role("link", name="Add table / view")).to_have_count(0)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -215,7 +251,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 11 and all(checks.values()),
+                "passed": len(checks) == 12 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -241,7 +277,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 11 automated synthetic Chromium acceptance groups")
+    print("PASS: 12 automated synthetic Chromium acceptance groups")
     return 0
 
 

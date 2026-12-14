@@ -143,3 +143,35 @@ def test_editor_markup_and_prefix_for_writer_only(ctx):
     response = client.get(BASE, query_string={"object": obj.id})
     assert b'id="qb13-authoring"' not in response.data
     assert b"Stored field definitions" in response.data
+
+
+def test_new_object_scope_page_and_permissions(ctx):
+    client, repo, model, obj, _, hidden, outsider, state, source = ctx
+    response = client.get(BASE + "/new",
+                          environ_overrides={"SCRIPT_NAME": "/apps/querybridge"})
+    assert response.status_code == 200
+    assert source.encode() in response.data
+    assert hidden.namespace_id.encode() not in response.data
+    assert outsider.namespace_id.encode() not in response.data
+    assert b"/apps/querybridge/static/v3-source-create.js" in response.data
+    assert b"/apps/querybridge/design/sources/api/objects" in response.data
+    assert b"Add table / view" in client.get(BASE).data
+    namespaces = repo.list_dictionary_namespaces(model, "source", limit=1)
+    assert namespaces[0]["id"] == source
+    assert repo.list_dictionary_namespaces(model, "source", after_id=source) == []
+    state["actor"] = "viewer"
+    assert client.get(BASE + "/new").status_code == 403
+    assert b"Add table / view" not in client.get(BASE).data
+
+
+def test_create_rejects_foreign_namespace_and_duplicate_fields(ctx):
+    client, repo, model, obj, _, hidden, outsider, _, source = ctx
+    auth = token(client)
+    data = {"namespace_id": source, "technical_key": "NEW", "kind": "table",
+            "fields": [{"technical_key": "ID"}]}
+    for foreign in (hidden.namespace_id, outsider.namespace_id):
+        assert client.post(API + "/objects", json={**data, "namespace_id": foreign},
+                           headers=auth).status_code == 409
+    assert client.post(API + "/objects", json={**data, "fields": data["fields"] * 2},
+                       headers=auth).status_code == 400
+    assert repo.search_dictionary_objects(model, "source", query="NEW") == []

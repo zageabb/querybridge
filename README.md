@@ -753,7 +753,7 @@ Upstream standard snapshots are checked into `docs/standards/` so agents can use
 
 ## V3 Source Manager — isolated development
 
-The QB-13 read-only browser view and protected JSON authoring routes are available as an opt-in blueprint for an explicitly configured test host only. They are not enabled in the existing application. See [isolated HTTP increment](docs/V3_SOURCE_ROUTES.md) for scope, security requirements and test instructions. The isolated writer view now supports editing existing table and field metadata with preview, atomic save and discard. Graphical creation and production integration remain pending.
+The QB-13 read-only browser view and protected JSON authoring routes are available as an opt-in blueprint for an explicitly configured test host only. They are not enabled in the existing application. See [isolated HTTP increment](docs/V3_SOURCE_ROUTES.md) for scope, security requirements and test instructions. The isolated writer view now supports editing existing table and field metadata with preview, atomic save and discard. Graphical creation of source tables/views with fields is also available in the isolated writer view; production integration remains pending.
 
 
 ### Run the synthetic Source Manager acceptance host

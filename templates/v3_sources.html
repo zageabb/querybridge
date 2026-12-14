@@ -13,6 +13,7 @@
 <main class="qb13-page">
   <p class="muted">Design / Source Manager</p>
   <h1>Source Manager</h1>
+  {% if can_write %}<p><a class="button-link primary" href="{{ url_for('v3_sources.new_object') }}">Add table / view</a></p>{% endif %}
   <p class="muted">Inspect source dictionaries. No source system data is changed.</p>
   <p role="status" class="qb13-state">{{ 'Authoring access available.' if can_write else 'Read-only access.' }}</p>
   <div class="qb13-layout">

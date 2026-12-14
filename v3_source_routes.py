@@ -137,6 +137,15 @@ def source_manager_blueprint(repository, *, model_id, identity, authorize):
                                objects=objects, detail=selected_detail,
                                can_write=can_write(), page_size=PAGE_SIZE)
 
+    @bp.get(base + "/new")
+    def new_object():
+        if not can_write():
+            abort(403)
+        namespaces = repository.list_dictionary_namespaces(
+            model_id, "source", after_id=request.args.get("after_namespace"), limit=PAGE_SIZE)
+        return render_template("v3_source_create.html", namespaces=namespaces,
+                               page_size=PAGE_SIZE)
+
     @bp.get(base + "/api/objects")
     def objects():
         _, _, rows = search()
