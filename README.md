@@ -762,3 +762,6 @@ For isolated local browser testing only: `python3 -B -m scripts.v3_source_test_h
 
 
 The hosted Python Check also runs an isolated Chromium acceptance job. See the same browser acceptance guide for the optional local Playwright runner and its limitations.
+
+
+Choose source scope to browse/search namespaces by system, instance, catalog, schema or module. Table search and new-object creation use the explicitly selected namespace; use All source namespaces to reset. The host-configured model and source layer remain fixed.

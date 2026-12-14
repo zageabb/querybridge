@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QueryBridge — Choose source scope</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3-sources.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
+<main class="qb13-page">
+  <p><a href="{{ url_for('v3_sources.screen') }}">Source Manager</a> / Choose source scope</p>
+  <h1>Choose source scope</h1>
+  <p class="muted">Select the system, instance, catalog and schema you want to work with. Empty namespaces are included.</p>
+  <section class="panel">
+    <form method="get" action="{{ url_for('v3_sources.scopes') }}">
+      <label for="qb13-scope-search">Search system, instance, catalog, schema or module</label>
+      <input id="qb13-scope-search" name="scope_q" value="{{ scope_query }}" maxlength="512">
+      <button class="primary" type="submit">Search scopes</button>
+      <a href="{{ url_for('v3_sources.scopes') }}" class="button-link secondary">Clear</a>
+      <a href="{{ url_for('v3_sources.screen') }}" class="button-link secondary">All source namespaces</a>
+    </form>
+    {% if not namespaces %}<p role="status">No matching source namespaces.</p>{% endif %}
+    <ul class="qb13-object-list" aria-label="Source namespaces">
+    {% for ns in namespaces %}
+      <li><a href="{{ url_for('v3_sources.screen', namespace=ns.id) }}">
+        <strong>{{ ns.system_key }} / {{ ns.instance_key }}</strong>
+        <span>{{ ns.catalog or '(no catalog)' }} / {{ ns.schema_name or '(no schema)' }}{% if ns.module %} / {{ ns.module }}{% endif %} · {{ ns.assignment }}</span>
+      </a></li>
+    {% endfor %}
+    </ul>
+    {% if namespaces|length == page_size %}
+      <a href="{{ url_for('v3_sources.scopes', scope_q=scope_query, after_namespace=namespaces[-1].id) }}">Next namespace page</a>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

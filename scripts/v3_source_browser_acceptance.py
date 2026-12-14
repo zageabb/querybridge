@@ -240,6 +240,28 @@ def browser_acceptance(browser, expect, output):
             viewer.goto(origin + BASE)
             expect(viewer.get_by_role("link", name="Add table / view")).to_have_count(0)
             checks[current] = True
+
+            current = "B14_scope_navigation"
+            system = repo.create_system(model, "Finance demo", actor="fixture-setup")
+            instance = repo.create_instance(model, system, "Sandbox", actor="fixture-setup")
+            empty = repo.create_namespace(model, instance, "source", catalog="ledger",
+                                          schema_name="EMPTY_SCOPE", actor="fixture-setup")
+            page.get_by_role("link", name="Choose source scope").click()
+            page.locator("#qb13-scope-search").fill("Finance")
+            page.get_by_role("button", name="Search scopes").click()
+            expect(page.locator(".qb13-object-list li")).to_have_count(1)
+            page.locator(".qb13-object-list a").first.click()
+            expect(page.locator("#qb13-scope-label")).to_contain_text("Finance demo")
+            expect(page.locator(".qb13-directory")).to_contain_text("This source namespace has no tables or views.")
+            expect(page.locator(".qb13-object-list li")).to_have_count(0)
+            page.get_by_role("link", name="Add table / view").click()
+            expect(page.locator("#qb13-create-inputs")).to_be_enabled()
+            expect(page.locator("#qb13-create-namespace")).to_have_value(empty)
+            page.get_by_role("link", name="Cancel", exact=True).click()
+            expect(page.locator("#qb13-scope-label")).to_contain_text("EMPTY_SCOPE")
+            page.get_by_role("link", name="All source namespaces", exact=True).click()
+            expect(page.locator(".qb13-object-list li")).to_have_count(4)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -251,7 +273,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 12 and all(checks.values()),
+                "passed": len(checks) == 13 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -277,7 +299,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 12 automated synthetic Chromium acceptance groups")
+    print("PASS: 13 automated synthetic Chromium acceptance groups")
     return 0
 
 

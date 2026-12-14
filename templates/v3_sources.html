@@ -13,20 +13,28 @@
 <main class="qb13-page">
   <p class="muted">Design / Source Manager</p>
   <h1>Source Manager</h1>
-  {% if can_write %}<p><a class="button-link primary" href="{{ url_for('v3_sources.new_object') }}">Add table / view</a></p>{% endif %}
+  {% if can_write %}<p><a class="button-link primary" href="{{ url_for('v3_sources.new_object', namespace=namespace_id) }}">Add table / view</a></p>{% endif %}
   <p class="muted">Inspect source dictionaries. No source system data is changed.</p>
   <p role="status" class="qb13-state">{{ 'Authoring access available.' if can_write else 'Read-only access.' }}</p>
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Source directory">
       <h2>Source directory</h2>
+      <section aria-label="Selected source scope" class="qb13-scope">
+        <p class="muted">Source scope</p>
+        {% if scope %}
+        <p id="qb13-scope-label"><strong>{{ scope.system_key }} / {{ scope.instance_key }}</strong><br>{{ scope.catalog or '(no catalog)' }} / {{ scope.schema_name or '(no schema)' }}{% if scope.module %} / {{ scope.module }}{% endif %} · {{ scope.assignment }}</p>
+        <a href="{{ url_for('v3_sources.screen') }}">All source namespaces</a>
+        {% else %}<p id="qb13-scope-label">All source namespaces</p>{% endif %}
+        <p><a class="button-link secondary" href="{{ url_for('v3_sources.scopes') }}">Choose source scope</a></p>
+      </section>
       <form method="get" action="{{ url_for('v3_sources.screen') }}">
         <label for="qb13-query">Search tables</label>
         <input id="qb13-query" name="q" value="{{ query }}" maxlength="512">
         {% if namespace_id %}<input type="hidden" name="namespace" value="{{ namespace_id }}">{% endif %}
         <button class="primary" type="submit">Search</button>
-        <a class="button-link secondary" href="{{ url_for('v3_sources.screen') }}">Clear</a>
+        <a class="button-link secondary" href="{{ url_for('v3_sources.screen', namespace=namespace_id) }}">Clear</a>
       </form>
-      {% if not objects %}<p>No matching source objects.</p>{% endif %}
+      {% if not objects %}<p>No matching source objects.</p>{% if scope and not query %}<p>This source namespace has no tables or views.</p>{% endif %}{% endif %}
       <ul class="qb13-object-list">
       {% for item in objects %}
         <li><a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %}
