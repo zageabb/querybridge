@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -133,9 +133,51 @@ DDL5 = (
     "CREATE INDEX v3_lineage_source ON v3_lineage_input(model_id,source_field_id,lineage_id)",
 )
 SCHEMA_CHECKSUM_5 = hashlib.sha256("\n".join(DDL5).encode()).hexdigest()
+# Revision 6 rebuilds the two lineage tables transactionally to relax
+# direct-only constraints. All existing columns, IDs and audit rows survive.
+DDL6 = (
+    "ALTER TABLE v3_lineage_input RENAME TO v3_lineage_input_v5",
+    "ALTER TABLE v3_lineage RENAME TO v3_lineage_v5",
+    """CREATE TABLE v3_lineage (
+        id TEXT PRIMARY KEY NOT NULL, model_id TEXT NOT NULL, target_field_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('direct','derived')),
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        created_at TEXT NOT NULL,
+        UNIQUE(model_id,id), UNIQUE(model_id,target_field_id),
+        FOREIGN KEY(model_id,target_field_id) REFERENCES v3_field(model_id,id) ON DELETE RESTRICT
+    )""",
+    """CREATE TABLE v3_lineage_input (
+        model_id TEXT NOT NULL, lineage_id TEXT NOT NULL,
+        ordinal_position INTEGER NOT NULL CHECK(ordinal_position>=1),
+        source_field_id TEXT NOT NULL, source_revision INTEGER NOT NULL CHECK(source_revision>=0),
+        PRIMARY KEY(model_id,lineage_id,ordinal_position),
+        UNIQUE(model_id,lineage_id,source_field_id),
+        FOREIGN KEY(model_id,lineage_id) REFERENCES v3_lineage(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,source_field_id) REFERENCES v3_field(model_id,id) ON DELETE RESTRICT
+    )""",
+    "INSERT INTO v3_lineage SELECT * FROM v3_lineage_v5",
+    "INSERT INTO v3_lineage_input SELECT * FROM v3_lineage_input_v5",
+    "DROP TABLE v3_lineage_input_v5",
+    "DROP TABLE v3_lineage_v5",
+    "CREATE INDEX v3_lineage_source ON v3_lineage_input(model_id,source_field_id,lineage_id)",
+    """CREATE TRIGGER v3_lineage_direct_input_insert BEFORE INSERT ON v3_lineage_input
+       WHEN NEW.ordinal_position<>1 AND EXISTS (
+           SELECT 1 FROM v3_lineage WHERE model_id=NEW.model_id AND id=NEW.lineage_id AND kind='direct')
+       BEGIN SELECT RAISE(ABORT,'Direct lineage permits one input'); END""",
+    """CREATE TRIGGER v3_lineage_direct_input_update BEFORE UPDATE ON v3_lineage_input
+       WHEN NEW.ordinal_position<>1 AND EXISTS (
+           SELECT 1 FROM v3_lineage WHERE model_id=NEW.model_id AND id=NEW.lineage_id AND kind='direct')
+       BEGIN SELECT RAISE(ABORT,'Direct lineage permits one input'); END""",
+    """CREATE TRIGGER v3_lineage_direct_kind_update BEFORE UPDATE OF kind ON v3_lineage
+       WHEN NEW.kind='direct' AND EXISTS (
+           SELECT 1 FROM v3_lineage_input WHERE model_id=NEW.model_id AND lineage_id=NEW.id
+             AND ordinal_position<>1)
+       BEGIN SELECT RAISE(ABORT,'Direct lineage permits one input'); END""",
+)
+SCHEMA_CHECKSUM_6 = hashlib.sha256("\n".join(DDL6).encode()).hexdigest()
 MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2),
               (3, DDL3, SCHEMA_CHECKSUM_3), (4, DDL4, SCHEMA_CHECKSUM_4),
-              (5, DDL5, SCHEMA_CHECKSUM_5))
+              (5, DDL5, SCHEMA_CHECKSUM_5), (6, DDL6, SCHEMA_CHECKSUM_6))
 
 
 class StoreError(RuntimeError):
@@ -366,6 +408,16 @@ class MetadataRepository(Protocol):
                             after_id: str | None = None, limit: int = 50) -> list[dict]: ...
 
 
+    def preview_derived_projection(self, model_id: str, namespace_id: str, technical_key: str,
+                                   kind: str, source_object_id: str, expected_source_revision: int,
+                                   mappings: list[dict]) -> dict: ...
+    def commit_derived_projection(self, model_id: str, namespace_id: str, technical_key: str,
+                                  kind: str, source_object_id: str, expected_source_revision: int,
+                                  mappings: list[dict], *, preview_digest: str, actor: str) -> dict: ...
+    def list_projection_lineage(self, model_id: str, target_object_id: str, *,
+                                after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -440,6 +492,12 @@ class SQLiteMetadataRepository:
     def upgrade_from_v4(cls, path, *, confirm_disposable_copy=False):
         """Explicit upgrade of a protected V3 revision-4 copy to current."""
         return cls._upgrade(path, from_version=4,
+                            confirm_disposable_copy=confirm_disposable_copy)
+
+    @classmethod
+    def upgrade_from_v5(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-5 copy to current."""
+        return cls._upgrade(path, from_version=5,
                             confirm_disposable_copy=confirm_disposable_copy)
 
     @classmethod
@@ -1080,8 +1138,8 @@ class SQLiteMetadataRepository:
 
 
     @staticmethod
-    def _projection_plan(conn, model_id, namespace_id, technical_key, kind,
-                         source_object_id, expected_source_revision, selections):
+    def _projection_context(conn, model_id, namespace_id, technical_key, kind,
+                            source_object_id, expected_source_revision):
         model_id = canonical_uuid(model_id)
         namespace_id = canonical_uuid(namespace_id)
         source_object_id = canonical_uuid(source_object_id)
@@ -1090,8 +1148,6 @@ class SQLiteMetadataRepository:
             raise ValueError("Warehouse target must be a table or view")
         if type(expected_source_revision) is not int or expected_source_revision < 0:
             raise ValueError("Nonnegative source object revision required")
-        if not isinstance(selections, list) or not 1 <= len(selections) <= 1000:
-            raise ValueError("Select between 1 and 1000 source fields")
         scope = conn.execute(
             """SELECT * FROM v3_namespace WHERE model_id=? AND id=? AND layer='warehouse'
                AND assignment='assigned'""", (model_id, namespace_id)).fetchone()
@@ -1110,6 +1166,18 @@ class SQLiteMetadataRepository:
             raise StoreError("Source object not found in selected model")
         if source["revision"] != expected_source_revision:
             raise StaleRevision("Source object changed since selection")
+        return {"version": 1, "model_id": model_id, "source_object": dict(source),
+                "target_namespace": dict(scope),
+                "target": {"namespace_id": namespace_id, "technical_key": technical_key, "kind": kind}}
+
+    @staticmethod
+    def _projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                         source_object_id, expected_source_revision, selections):
+        if not isinstance(selections, list) or not 1 <= len(selections) <= 1000:
+            raise ValueError("Select between 1 and 1000 source fields")
+        plan = SQLiteMetadataRepository._projection_context(
+            conn, model_id, namespace_id, technical_key, kind,
+            source_object_id, expected_source_revision)
         fields, seen, aliases = [], set(), set()
         for position, selection in enumerate(selections, 1):
             if not isinstance(selection, dict) or set(selection) != {
@@ -1139,10 +1207,7 @@ class SQLiteMetadataRepository:
                 "expression": None,
             })
             fields.append({"source": original, "destination": destination, "kind": "direct"})
-        return {"version": 1, "model_id": model_id, "source_object": dict(source),
-                "target_namespace": dict(scope),
-                "target": {"namespace_id": namespace_id, "technical_key": technical_key, "kind": kind},
-                "fields": fields}
+        return {**plan, "fields": fields}
 
     def preview_warehouse_projection(self, model_id, namespace_id, technical_key, kind,
                                      source_object_id, expected_source_revision, selections):
@@ -1165,52 +1230,70 @@ class SQLiteMetadataRepository:
                                          source_object_id, expected_source_revision, selections)
             if self._dictionary_edit_digest(plan) != preview_digest:
                 raise StaleRevision("Projection differs from reviewed plan")
-            obj = MetadataObject(str(uuid4()), model_id, namespace_id, technical_key, kind, 0)
-            fields = [MetadataField(id=str(uuid4()), model_id=model_id, object_id=obj.id,
-                                    **item["destination"], revision=0) for item in plan["fields"]]
-            mappings = [{"id": str(uuid4()), "model_id": model_id, "target_field_id": f.id,
-                         "kind": "direct", "revision": 0, "created_at": timestamp(),
-                         "source_field_id": item["source"]["id"],
-                         "source_revision": item["source"]["revision"]}
-                        for f, item in zip(fields, plan["fields"])]
-            ids = [obj.id] + [f.id for f in fields] + [item["id"] for item in mappings]
-            if len(set(ids)) != len(ids):
-                raise StoreError("Generated identity collision")
-            # Check all materialized identity kinds and legacy reservations.
-            for identifier in ids:
-                if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",
+            return self._persist_projection(conn, plan, actor)
+
+    def _persist_projection(self, conn, plan, actor):
+        model_id = plan["model_id"]
+        target = plan["target"]
+        namespace_id, technical_key, kind = target["namespace_id"], target["technical_key"], target["kind"]
+        obj = MetadataObject(str(uuid4()), model_id, namespace_id, technical_key, kind, 0)
+        fields = [MetadataField(id=str(uuid4()), model_id=model_id, object_id=obj.id,
+                                **item["destination"], revision=0) for item in plan["fields"]]
+        mappings = []
+        inputs_by_id = {}
+        for f, item in zip(fields, plan["fields"]):
+            mapping = {"id": str(uuid4()), "model_id": model_id, "target_field_id": f.id,
+                       "kind": item["kind"], "revision": 0, "created_at": timestamp()}
+            originals = item["inputs"] if "inputs" in item else [item["source"]]
+            inputs = [{"ordinal_position": position, "source_field_id": original["id"],
+                       "source_revision": original["revision"]}
+                      for position, original in enumerate(originals, 1)]
+            inputs_by_id[mapping["id"]] = inputs
+            if item["kind"] == "direct":
+                mapping.update(source_field_id=inputs[0]["source_field_id"],
+                               source_revision=inputs[0]["source_revision"])
+            else:
+                mapping.update(inputs=inputs, expression=f.expression)
+            mappings.append(mapping)
+        ids = [obj.id] + [f.id for f in fields] + [item["id"] for item in mappings]
+        if len(set(ids)) != len(ids):
+            raise StoreError("Generated identity collision")
+        # Check all materialized identity kinds and legacy reservations.
+        for identifier in ids:
+            if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",
+                            (identifier,)).fetchone():
+                raise StoreError("Generated identity collides with a reservation")
+            for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace",
+                          "v3_object", "v3_field", "v3_lineage"):
+                if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                 (identifier,)).fetchone():
-                    raise StoreError("Generated identity collides with a reservation")
-                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace",
-                              "v3_object", "v3_field", "v3_lineage"):
-                    if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
-                                    (identifier,)).fetchone():
-                        raise StoreError("Generated identity already exists")
+                    raise StoreError("Generated identity already exists")
+        conn.execute(
+            """INSERT INTO v3_object(id,model_id,namespace_id,technical_key,kind,revision)
+               VALUES (?,?,?,?,?,?)""",
+            (obj.id, model_id, namespace_id, technical_key, kind, 0))
+        self._audit(conn, model_id, "object", obj.id, "create", actor, None, vars(obj))
+        for f, mapping in zip(fields, mappings):
             conn.execute(
-                """INSERT INTO v3_object(id,model_id,namespace_id,technical_key,kind,revision)
+                """INSERT INTO v3_field
+                   (id,model_id,object_id,technical_key,display_name,data_type,
+                    nullable,ordinal_position,description,expression,revision)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (f.id, model_id, obj.id, *(getattr(f, attr) for attr in FIELD_ATTRIBUTES), 0))
+            self._audit(conn, model_id, "field", f.id, "create", actor, None, vars(f))
+            conn.execute(
+                """INSERT INTO v3_lineage(id,model_id,target_field_id,kind,revision,created_at)
                    VALUES (?,?,?,?,?,?)""",
-                (obj.id, model_id, namespace_id, technical_key, kind, 0))
-            self._audit(conn, model_id, "object", obj.id, "create", actor, None, vars(obj))
-            for f, mapping in zip(fields, mappings):
-                conn.execute(
-                    """INSERT INTO v3_field
-                       (id,model_id,object_id,technical_key,display_name,data_type,
-                        nullable,ordinal_position,description,expression,revision)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                    (f.id, model_id, obj.id, *(getattr(f, attr) for attr in FIELD_ATTRIBUTES), 0))
-                self._audit(conn, model_id, "field", f.id, "create", actor, None, vars(f))
-                conn.execute(
-                    """INSERT INTO v3_lineage(id,model_id,target_field_id,kind,revision,created_at)
-                       VALUES (?,?,?,?,?,?)""",
-                    tuple(mapping[attr] for attr in ("id","model_id","target_field_id",
-                                                     "kind","revision","created_at")))
+                tuple(mapping[attr] for attr in ("id","model_id","target_field_id",
+                                                 "kind","revision","created_at")))
+            for item in inputs_by_id[mapping["id"]]:
                 conn.execute(
                     """INSERT INTO v3_lineage_input
                        (model_id,lineage_id,ordinal_position,source_field_id,source_revision)
                        VALUES (?,?,?,?,?)""",
-                    (model_id, mapping["id"], 1, mapping["source_field_id"],
-                     mapping["source_revision"]))
-                self._audit(conn, model_id, "lineage", mapping["id"], "create", actor, None, mapping)
+                    (model_id, mapping["id"], item["ordinal_position"],
+                     item["source_field_id"], item["source_revision"]))
+            self._audit(conn, model_id, "lineage", mapping["id"], "create", actor, None, mapping)
         return {"object": vars(obj), "fields": [vars(f) for f in fields], "lineage": mappings}
 
     def list_direct_lineage(self, model_id, target_object_id, *, after_id=None, limit=50):
@@ -1235,3 +1318,131 @@ class SQLiteMetadataRepository:
                    WHERE l.model_id=? AND t.id=? AND tn.layer='warehouse'
                      AND sn.layer='source' AND l.kind='direct' AND l.id>?
                    ORDER BY l.id LIMIT ?""", (model_id, target_object_id, cursor, limit))]
+
+
+    @staticmethod
+    def _derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                 source_object_id, expected_source_revision, mappings):
+        plan = SQLiteMetadataRepository._projection_context(
+            conn, model_id, namespace_id, technical_key, kind,
+            source_object_id, expected_source_revision)
+        if not isinstance(mappings, list) or not 1 <= len(mappings) <= 1000:
+            raise ValueError("Define between 1 and 1000 destination fields")
+        aliases, fields = set(), []
+        total_inputs = 0
+        for position, mapping in enumerate(mappings, 1):
+            if not isinstance(mapping, dict):
+                raise ValueError("Invalid mapping")
+            mode = mapping.get("kind")
+            required = {"kind", "technical_key", "inputs"}
+            if mode == "derived":
+                required |= {"expression", "data_type", "nullable"}
+            elif mode != "direct":
+                raise ValueError("Direct or derived mapping required")
+            if set(mapping) != required:
+                raise ValueError("Unexpected mapping attributes")
+            alias = key(mapping["technical_key"])
+            if alias in aliases:
+                raise ValueError("Duplicate destination technical key")
+            aliases.add(alias)
+            inputs = mapping["inputs"]
+            if (not isinstance(inputs, list) or not 1 <= len(inputs) <= 64
+                    or (mode == "direct" and len(inputs) != 1)):
+                raise ValueError("Direct mapping requires one input; derived requires 1–64")
+            total_inputs += len(inputs)
+            if total_inputs > 10000:
+                raise ValueError("Too many input references")
+            originals, seen = [], set()
+            for item in inputs:
+                if not isinstance(item, dict) or set(item) != {"source_field_id", "expected_revision"}:
+                    raise ValueError("Explicit input ID and revision required")
+                field_id = canonical_uuid(item["source_field_id"])
+                revision = item["expected_revision"]
+                if type(revision) is not int or revision < 0 or field_id in seen:
+                    raise ValueError("Invalid input revision or duplicate input")
+                seen.add(field_id)
+                row = conn.execute(
+                    "SELECT * FROM v3_field WHERE model_id=? AND object_id=? AND id=?",
+                    (model_id, source_object_id, field_id)).fetchone()
+                if row is None:
+                    raise StoreError("Input is outside the selected source object")
+                original = field_record(row)
+                if original["revision"] != revision:
+                    raise StaleRevision("Input field changed since selection")
+                originals.append(original)
+            if mode == "direct":
+                original = originals[0]
+                attributes = {attr: original[attr] for attr in FIELD_ATTRIBUTES}
+                attributes.update(technical_key=alias, ordinal_position=position, expression=None)
+            else:
+                expression = mapping["expression"]
+                data_type = mapping["data_type"]
+                if not isinstance(expression, str) or not expression.strip():
+                    raise ValueError("Derived mapping requires a documented expression")
+                if not isinstance(data_type, str) or not data_type.strip():
+                    raise ValueError("Derived mapping requires an explicit destination type")
+                attributes = {"technical_key": alias, "display_name": None, "data_type": data_type,
+                              "nullable": mapping["nullable"], "ordinal_position": position,
+                              "description": None, "expression": expression}
+            fields.append({"kind": mode, "inputs": originals,
+                           "destination": field_values(attributes)})
+        return {**plan, "version": 2, "fields": fields,
+                "expression_validation": "metadata_only_not_parsed_or_executed"}
+
+    def preview_derived_projection(self, model_id, namespace_id, technical_key, kind,
+                                   source_object_id, expected_source_revision, mappings):
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                                 source_object_id, expected_source_revision, mappings)
+        return {"plan": plan, "preview_digest": self._dictionary_edit_digest(plan)}
+
+    def commit_derived_projection(self, model_id, namespace_id, technical_key, kind,
+                                  source_object_id, expected_source_revision, mappings,
+                                  *, preview_digest, actor):
+        key(actor)
+        if not isinstance(preview_digest, str) or len(preview_digest) != 64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                                 source_object_id, expected_source_revision, mappings)
+            if self._dictionary_edit_digest(plan) != preview_digest:
+                raise StaleRevision("Projection differs from reviewed plan")
+            return self._persist_projection(conn, plan, actor)
+
+    def list_projection_lineage(self, model_id, target_object_id, *, after_id=None, limit=50):
+        """Page complete mappings, never partial input lists; same-model source lineage only."""
+        cursor = directory_page(limit, after_id)
+        model_id, target_object_id = canonical_uuid(model_id), canonical_uuid(target_object_id)
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            mappings = [dict(row) for row in conn.execute(
+                """SELECT l.*,f.technical_key AS target_name,f.expression,
+                          f.revision AS target_revision
+                   FROM v3_lineage l
+                   JOIN v3_field f ON f.model_id=l.model_id AND f.id=l.target_field_id
+                   JOIN v3_object o ON o.model_id=f.model_id AND o.id=f.object_id
+                   JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                   WHERE l.model_id=? AND o.id=? AND n.layer='warehouse' AND l.id>?
+                   ORDER BY l.id LIMIT ?""", (model_id, target_object_id, cursor, limit))]
+            for mapping in mappings:
+                mapping["inputs"] = [dict(row) for row in conn.execute(
+                    """SELECT li.ordinal_position,li.source_field_id,li.source_revision,
+                              f.technical_key AS source_name,f.revision AS current_source_revision,
+                              o.id AS source_object_id,o.technical_key AS source_object_name
+                       FROM v3_lineage_input li
+                       JOIN v3_field f ON f.model_id=li.model_id AND f.id=li.source_field_id
+                       JOIN v3_object o ON o.model_id=f.model_id AND o.id=f.object_id
+                       JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                       WHERE li.model_id=? AND li.lineage_id=? AND n.layer='source'
+                       ORDER BY li.ordinal_position""", (model_id, mapping["id"]))]
+                count = conn.execute(
+                    "SELECT count(*) FROM v3_lineage_input WHERE model_id=? AND lineage_id=?",
+                    (model_id, mapping["id"])).fetchone()[0]
+                if count != len(mapping["inputs"]) or not count or (
+                        mapping["kind"] == "direct" and count != 1):
+                    raise StoreError("Unsupported or incomplete lineage")
+                mapping["source_changed"] = any(
+                    item["source_revision"] != item["current_source_revision"]
+                    for item in mapping["inputs"])
+            return mappings
