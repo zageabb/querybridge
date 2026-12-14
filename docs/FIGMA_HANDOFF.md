@@ -20,3 +20,8 @@ Twelve editable desktop page frames QB-01 through QB-12; one dark Schema Map; mo
 
 ## Known gaps
 Not yet verified in actual running QueryBridge. No automated browser screenshot diff or WCAG AA audit. MUI/Material 3 reuse is a design reference; application runs Flask, not a Material 3 implementation.
+
+
+## V3 Source Manager (QB-13) — 2026-12-14
+
+[Desktop 1440 × 920](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=21-183) and [Mobile 390 × 844](https://www.figma.com/design/EDqSijN3CkN06Q06ZM9hI5?node-id=21-320) draft frames added to the existing design. Synthetic data only; editable Inter text and Simple Design System button/input instances. Both Figma screenshots inspected. The current CSS is the product reference, not the external library's default control colours. See [QB-13 specification](screens/QB-13.md) for mapping, state requirements and unverified gates. Owner approval, detailed preview/add states, responsive/dark/browser QA, route security, implementation and end-user manual remain outstanding. No live app or data changed.
