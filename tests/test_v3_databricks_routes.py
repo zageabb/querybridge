@@ -221,3 +221,44 @@ def test_chain_cycle_rejected_at_http_boundary():
         body["preview_digest"] = plan.json["preview_digest"]
         assert client.post(BASE + "/api/chain/commit", headers=e, json=body).status_code == 409
         assert repo.search_dictionary_objects(model, "warehouse", query="CHAIN") == []
+
+
+def test_multi_picker_and_protected_mapping():
+    with synthetic_host() as (app, passwords, fixture):
+        client = app.test_client()
+        repo, model = fixture["repo"], fixture["model"]
+        editor, viewer = auth("editor", passwords["editor"]), auth("viewer", passwords["viewer"])
+        ns = fixture["warehouse_namespace"]
+        obj, fields = repo.create_dictionary_object(model, ns, "warehouse", "PRICES", "table",
+            [{"technical_key":"PRICE","data_type":"DECIMAL"}], actor="setup")
+        tokens = ["source:" + fixture["orders"], "warehouse:" + obj.id]
+        path = BASE + "/multi/new"
+        assert client.get(path, headers=viewer).status_code == 403
+        page = client.get(path, headers=editor, query_string={"upstream":tokens, "edit":"1"},
+                          environ_overrides={"SCRIPT_NAME":"/apps/querybridge"})
+        assert page.status_code == 200
+        assert b'data-multi-mode="yes"' in page.data and b"PRICES.PRICE" in page.data
+        assert b"/apps/querybridge/design/databricks/api/multi/preview" in page.data
+        assert client.get(path, headers=editor, query_string={"upstream":[tokens[0],tokens[0]]}).status_code == 400
+        assert client.get(path, headers=editor, query_string={"upstream":["source:"+fixture["foreign"]]}).status_code == 404
+        assert client.get(path, headers=editor, query_string={"upstream":["warehouse:"+fixture["orders"]]}).status_code == 404
+        body = {"namespace_id":ns,"technical_key":"MULTI","kind":"view",
+                "upstream_objects":[{"object_id":fixture["orders"],"layer":"source","expected_revision":0},
+                                    {"object_id":obj.id,"layer":"warehouse","expected_revision":0}],
+                "mappings":[{"kind":"derived","technical_key":"VALUE","data_type":"DECIMAL","nullable":None,
+                             "expression":"ORDERS.NET_AMOUNT * PRICES.PRICE",
+                             "inputs":[{"source_field_id":fixture["amount"],"expected_revision":0},
+                                       {"source_field_id":fields[0].id,"expected_revision":0}]}]}
+        api = BASE + "/api/multi"
+        assert client.post(api+"/preview",headers=editor,json=body).status_code == 403
+        editor["X-CSRF-Token"] = client.get(BASE+"/api/session",headers=editor).json["csrf_token"]
+        assert client.post(api+"/preview",headers=editor,json={**body,"actor":"spoof"}).status_code == 400
+        plan = client.post(api+"/preview",headers=editor,json=body)
+        assert plan.status_code == 200
+        assert repo.search_dictionary_objects(model,"warehouse",query="MULTI") == []
+        body["preview_digest"] = plan.json["preview_digest"]
+        assert client.post(api+"/commit",headers={**viewer,"X-CSRF-Token":editor["X-CSRF-Token"]},json=body).status_code == 403
+        result = client.post(api+"/commit",headers=editor,json=body)
+        assert result.status_code == 201
+        page = client.get(BASE,headers=viewer,query_string={"object":result.json["object"]["id"]})
+        assert b"ORDERS.NET_AMOUNT" in page.data and b"PRICES.PRICE" in page.data

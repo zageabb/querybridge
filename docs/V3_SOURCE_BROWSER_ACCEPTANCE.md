@@ -70,3 +70,8 @@ Add a calculated field alongside a direct field, choose two source inputs, reord
 ## B17 — Warehouse chaining
 
 Create a curated object from ORDER_SUMMARY on another synthetic warehouse instance. Switch upstream layer to Databricks objects, select fields and calculated expression, preview without writes, save, inspect recorded immediate input IDs, follow warehouse and source links, check viewer read-only and five viewport widths. Actual design, enterprise access and UDA acceptance separate.
+
+
+## B18 — Multi-object projection
+
+Add ORDERS from Source systems and ORDER_SUMMARY from Databricks; confirm selection survives search/layer switch. Configure mappings, reject unused object, add calculated output with both input IDs, preview without writing, save, inspect ordered lineage and viewer. Check five viewport widths and capture desktop/mobile screenshots. Actual visual, zoom, accessibility, UDA and enterprise acceptance separate.

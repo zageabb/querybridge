@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QueryBridge — Multiple upstream objects</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='v3-sources.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='v3-databricks.css') }}">
+<script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
+<main class="qb13-page">
+<p><a href="{{ url_for('v3_databricks.screen') }}">Databricks Designer</a> / Multiple upstream objects</p>
+<h1>Multiple upstream objects</h1>
+<p>Choose two or more objects from Source systems or Databricks. Each must contribute a mapped field. Lineage does not define joins or executable SQL.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<div class="qb13-layout">
+<section class="panel qb13-directory" aria-label="Upstream object selection">
+<h2>Find objects</h2>
+<div class="qb13-actions">
+<a class="button-link {{ 'primary' if layer == 'source' else 'secondary' }}" {% if layer == 'source' %}aria-current="page"{% endif %} href="{{ url_for('v3_databricks.multi_new', upstream_layer='source', upstream=tokens) }}">Source systems</a>
+<a class="button-link {{ 'primary' if layer == 'warehouse' else 'secondary' }}" {% if layer == 'warehouse' %}aria-current="page"{% endif %} href="{{ url_for('v3_databricks.multi_new', upstream_layer='warehouse', upstream=tokens) }}">Databricks objects</a>
+</div>
+<details {% if scope or scope_query or request.args.get('after_scope') %}open{% endif %}>
+<summary>Choose upstream namespace</summary>
+<p>{% if scope %}{{ scope.system_key }} / {{ scope.instance_key }} / {{ scope.catalog }}.{{ scope.schema_name }}{% else %}All namespaces{% endif %}</p>
+<form method="get" action="{{ url_for('v3_databricks.multi_new') }}">
+<input type="hidden" name="upstream_layer" value="{{ layer }}">
+{% for token in tokens %}<input type="hidden" name="upstream" value="{{ token }}">{% endfor %}
+<label for="qb14-multi-scope-query">Find namespace</label><input id="qb14-multi-scope-query" name="scope_q" value="{{ scope_query }}" maxlength="512">
+<button type="submit">Find namespaces</button>
+</form>
+<ul class="qb14-scope-list">
+<li><a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens, q=query) }}">All namespaces</a></li>
+{% for ns in namespaces %}<li>{% if layer != 'warehouse' or ns.assignment == 'assigned' %}<a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens, upstream_namespace=ns.id, q=query, scope_q=scope_query) }}">{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog }}.{{ ns.schema_name }}</a>{% else %}{{ ns.system_key }} / {{ ns.instance_key }} / {{ ns.catalog }}.{{ ns.schema_name }} — unassigned{% endif %}</li>{% endfor %}
+</ul>
+{% if namespaces|length == page_size %}<a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens, q=query, scope_q=scope_query, after_scope=namespaces[-1].id, upstream_namespace=scope.id if scope else none) }}">Next namespace page</a>{% endif %}
+</details>
+<form method="get" action="{{ url_for('v3_databricks.multi_new') }}">
+<input type="hidden" name="upstream_layer" value="{{ layer }}">
+{% for token in tokens %}<input type="hidden" name="upstream" value="{{ token }}">{% endfor %}
+{% if scope %}<input type="hidden" name="upstream_namespace" value="{{ scope.id }}">{% endif %}
+<label for="qb14-multi-query">Search objects</label><input id="qb14-multi-query" name="q" value="{{ query }}" maxlength="512">
+<button type="submit" class="primary">Search objects</button>
+</form>
+<ul class="qb13-object-list">
+{% for obj in objects %}
+{% set token = layer ~ ':' ~ obj.id %}
+<li><strong>{{ obj.technical_key }}</strong><p>{{ obj.system_key }} / {{ obj.instance_key }} / {{ obj.catalog }}.{{ obj.schema_name }}</p>
+{% if token in tokens %}<span>Selected</span>
+{% elif layer == 'warehouse' and obj.assignment != 'assigned' %}<span>Unassigned namespace</span>
+{% elif tokens|length < 64 %}<a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens+[token], q=query, upstream_namespace=scope.id if scope else none) }}">Add {{ obj.technical_key }}</a>
+{% else %}<span>Selection limit reached</span>{% endif %}</li>
+{% else %}<li>No matching objects.</li>{% endfor %}
+</ul>
+{% if objects|length == page_size %}<a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens, q=query, upstream_namespace=scope.id if scope else none, after_name=objects[-1].technical_key, after_id=objects[-1].id) }}">Next object page</a>{% endif %}
+</section>
+<section class="panel qb13-editor" aria-label="Selected upstream objects">
+<h2>Selected objects (<span id="qb14-multi-count">{{ chosen|length }}</span>/64)</h2>
+<ol class="qb14-scope-list" id="qb14-multi-selected">
+{% for entry in chosen %}<li><strong>{{ entry.label }}</strong><p>{{ entry.object.layer }} · revision {{ entry.object.revision }}</p><a href="{{ url_for('v3_databricks.multi_new', upstream_layer=layer, upstream=tokens|reject('equalto', entry.token)|list, q=query, upstream_namespace=scope.id if scope else none) }}">Remove {{ entry.object.technical_key }}</a></li>{% else %}<li>No objects selected.</li>{% endfor %}
+</ol>
+{% if chosen|length >= 2 %}<a class="button-link primary" href="{{ url_for('v3_databricks.multi_new', upstream=tokens, edit=1) }}">Configure mappings</a>{% else %}<p>Choose at least two objects to configure mappings.</p>{% endif %}
+</section>
+</div>
+</main>
+</body>
+</html>

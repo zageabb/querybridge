@@ -22,3 +22,6 @@
 .qb14-scope-list li { margin:6px 0; }
 #qb14-scope-picker summary { cursor:pointer; overflow-wrap:anywhere; }
 #qb14-upstream-layer { align-items:flex-start; }
+
+.qb14-field label, .qb14-scope-list li, .qb13-object-list li { overflow-wrap:anywhere; }
+.qb14-field { min-width:0; }

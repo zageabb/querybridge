@@ -234,4 +234,85 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
         data = checked_json((*required_chain, "preview_digest"))
         return jsonify(service.commit_chain(actor=g.qb14_actor, model_id=model_id, **data)), 201
 
+
+    @bp.get(base + "/multi/new")
+    def multi_new():
+        if not can_write():
+            abort(403)
+        layer = directory_layer(request.args.get("upstream_layer", "source"))
+        tokens = request.args.getlist("upstream")
+        if len(tokens) > 64:
+            raise ValueError("Maximum 64 upstream objects")
+        chosen, ids = [], set()
+        for token in tokens:
+            parts = token.split(":")
+            if len(parts) != 2:
+                raise ValueError("Invalid upstream selection")
+            source_layer, identifier = directory_layer(parts[0]), canonical_uuid(parts[1])
+            if identifier in ids:
+                raise ValueError("Duplicate upstream object")
+            ids.add(identifier)
+            detail = get_detail(source_layer, identifier, limit=1)
+            obj = detail["object"]
+            if source_layer == "warehouse" and obj["assignment"] != "assigned":
+                abort(404)
+            chosen.append({"token": token, "object": obj,
+                           "label": " / ".join((obj["system_key"], obj["instance_key"],
+                                                obj["catalog"] + "." + obj["schema_name"],
+                                                obj["technical_key"]))})
+        if request.args.get("edit") == "1":
+            if len(chosen) < 2:
+                raise ValueError("Choose at least two upstream objects")
+            fields = []
+            for entry in chosen:
+                obj = entry["object"]
+                after = None
+                while True:
+                    page = get_detail(obj["layer"], obj["id"], after=after, limit=200)
+                    if page["object"] != obj:
+                        raise StaleRevision("Upstream object changed while browsing")
+                    batch = page["fields"]
+                    for field in batch:
+                        fields.append({**field, "qualified_name": entry["label"] + "." + field["technical_key"]})
+                    if len(fields) > 1000:
+                        return render_template("v3_databricks_multi.html", chosen=chosen, tokens=tokens,
+                                               layer=layer, objects=[], namespaces=[], query="", scope=None,
+                                               scope_query="", error="More than 1,000 combined upstream fields. Choose fewer objects.",
+                                               page_size=PAGE_SIZE), 400
+                    if len(batch) < 200:
+                        break
+                    after = (batch[-1]["ordinal_position"], batch[-1]["id"])
+            if len({f["id"] for f in fields}) != len(fields):
+                raise StaleRevision("Upstream fields changed while browsing")
+            namespaces = repository.list_dictionary_namespaces(
+                model_id, "warehouse", after_id=request.args.get("after_namespace"), limit=PAGE_SIZE)
+            return render_template("v3_databricks_new.html", multi_mode=True, chosen=chosen, tokens=tokens,
+                                   detail={"fields": fields}, namespaces=namespaces, too_many=False,
+                                   page_size=PAGE_SIZE)
+        namespace_id = request.args.get("upstream_namespace") or None
+        scope = None
+        if namespace_id:
+            scope = repository.get_dictionary_namespace(model_id, layer, namespace_id)
+            if scope is None or (layer == "warehouse" and scope["assignment"] != "assigned"):
+                abort(404)
+        scope_query = request.args.get("scope_q", "")
+        namespaces = repository.list_dictionary_namespaces(
+            model_id, layer, query=scope_query, after_id=request.args.get("after_scope"), limit=PAGE_SIZE)
+        query, objects = search(layer, namespace_id=namespace_id)
+        return render_template("v3_databricks_multi.html", chosen=chosen, tokens=tokens, layer=layer,
+                               objects=objects, namespaces=namespaces, query=query, scope=scope,
+                               scope_query=scope_query, page_size=PAGE_SIZE)
+
+    required_multi = ("namespace_id", "technical_key", "kind", "upstream_objects", "mappings")
+
+    @bp.post(base + "/api/multi/preview")
+    def multi_preview():
+        data = checked_json(required_multi)
+        return jsonify(service.preview_multi(actor=g.qb14_actor, model_id=model_id, **data))
+
+    @bp.post(base + "/api/multi/commit")
+    def multi_commit():
+        data = checked_json((*required_multi, "preview_digest"))
+        return jsonify(service.commit_multi(actor=g.qb14_actor, model_id=model_id, **data)), 201
+
     return bp
