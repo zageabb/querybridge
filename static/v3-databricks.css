@@ -8,3 +8,11 @@
 .qb14-check input[type=checkbox] { width:auto; margin:0; flex:none; }
 #qb14-status, #qb14-review-target { overflow-wrap:anywhere; }
 @media(max-width:768px) { .qb14-field { grid-template-columns:minmax(0,1fr); gap:4px; } }
+
+.qb14-calculated { min-width:0; margin:12px 0; padding:12px; border:1px solid #98a2b3; border-radius:8px; }
+.qb14-derived-input { min-width:0; margin:8px 0; padding:8px; border-bottom:1px solid #98a2b3; }
+.qb14-derived-input select { max-width:100%; }
+.qb14-input-list { padding-inline-start:20px; margin:0; }
+.qb14-input-list li { margin-bottom:8px; }
+.qb14-expression { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
+#qb14-review-rows td { white-space:pre-wrap; overflow-wrap:anywhere; }

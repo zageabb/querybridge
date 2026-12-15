@@ -15,7 +15,7 @@
 <main class="qb13-page">
   <p><a href="{{ url_for('v3_databricks.screen') }}">Databricks Designer</a> / New warehouse object</p>
   <h1>New warehouse object</h1>
-  <p class="muted">Select fields from one source table or view, choose destination names and review the direct mappings.</p>
+  <p class="muted">Select fields from one source table or view, choose destination names and document calculated fields before reviewing mappings.</p>
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Upstream object selection">
       <h2>Upstream object</h2>
@@ -37,7 +37,7 @@
       {% else %}
       <h2>Target fields — {{ detail.object.technical_key }}</h2>
       <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }}</p>
-      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
+      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-derived-preview-url="{{ url_for('v3_databricks.derived_preview') }}" data-derived-commit-url="{{ url_for('v3_databricks.derived_commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
         <p id="qb14-status" role="status" aria-live="polite">Loading editor…</p>
         <noscript><p>JavaScript is required to review and create a projection.</p></noscript>
         <fieldset id="qb14-inputs" disabled>
@@ -61,12 +61,38 @@
           </div>
           {% endfor %}
           </div>
+          <h3>Calculated fields</h3>
+          <p class="muted">Declare ordered inputs, result type and expression. Expressions are documentation only: no SQL validation or execution.</p>
+          <div id="qb14-calculated-fields"></div>
+          <button type="button" class="secondary" id="qb14-add-calculated">Add calculated field</button>
+          <template id="qb14-calculated-template">
+            <fieldset class="qb14-calculated">
+              <legend>Calculated field</legend>
+              <div class="qb13-edit-grid">
+                <label>Destination name<input data-derived-name maxlength="512"></label>
+                <label>Result data type<input data-derived-type maxlength="4096"></label>
+                <label>Nullable<select data-derived-nullable><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
+                <label>Documented expression<textarea data-derived-expression maxlength="65536" rows="3"></textarea></label>
+              </div>
+              <h4>Ordered inputs</h4>
+              <p>Add inputs in the required order; use Move up/down to reorder.</p>
+              <div data-derived-inputs></div>
+              <button type="button" class="secondary" data-add-input>Add input</button>
+              <button type="button" class="secondary" data-remove-derived>Remove calculated field</button>
+            </fieldset>
+          </template>
+          <template id="qb14-input-template">
+            <div class="qb14-derived-input">
+              <label>Source field<select data-input-field><option value="">Choose field</option>{% for field in detail.fields %}<option value="{{ field.id }}">{{ field.technical_key }}</option>{% endfor %}</select></label>
+              <div class="qb13-actions"><button type="button" class="secondary" data-up>Move up</button><button type="button" class="secondary" data-down>Move down</button><button type="button" class="secondary" data-remove-input>Remove input</button></div>
+            </div>
+          </template>
         </fieldset>
         <div class="qb13-actions"><button type="button" id="qb14-discard" class="secondary" disabled>Discard draft</button><button type="button" id="qb14-preview" class="primary" disabled>Preview mappings</button><button type="button" id="qb14-save" class="primary" disabled>Save mappings</button></div>
         <section id="qb14-review" hidden aria-labelledby="qb14-review-title">
           <h3 id="qb14-review-title" tabindex="-1">Review validated mappings</h3>
           <p id="qb14-review-target"></p>
-          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Validated mappings"><table><thead><tr><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Type</th><th scope="col">Nullable</th></tr></thead><tbody id="qb14-review-rows"></tbody></table></div>
+          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Validated mappings"><table><thead><tr><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Type</th><th scope="col">Nullable</th><th scope="col">Mapping / expression</th></tr></thead><tbody id="qb14-review-rows"></tbody></table></div>
         </section>
       </section>
       {% endif %}

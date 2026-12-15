@@ -60,3 +60,8 @@ Choose source scope, search by system, instance, catalog, schema or module (lite
 ## B15 — Direct warehouse projection
 
 Synthetic host now also provides /design/databricks. Use editor to select ORDERS, choose warehouse namespace, select visible ORDER_ID and NET_AMOUNT, alias, preview and save. Changes invalidate preview; saved lineage preserves upstream IDs and displays source revision status. Viewer sees stored mappings only. Hosted Chromium B15 verifies this workflow and five CSS viewport widths, capturing QB-14 desktop/mobile screenshots. Existing B01–B14 coverage unchanged; actual visual/zoom/WCAG and live UDA/identity acceptance separate.
+
+
+## B16 — Calculated warehouse fields
+
+Add a calculated field alongside a direct field, choose two source inputs, reorder them, preview and verify no write, change expression to invalidate preview, preview and save. Inspect persisted ordered lineage and expression in editor and viewer. Check five CSS widths; desktop/mobile screenshots retained. Expression is documentation only, not SQL validation. Automated acceptance does not replace full manual/visual/zoom/enterprise approval.

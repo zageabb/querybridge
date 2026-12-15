@@ -770,3 +770,6 @@ Choose source scope to browse/search namespaces by system, instance, catalog, sc
 ## V3 Databricks Designer — isolated development
 
 The same synthetic host offers `/design/databricks` for direct source-to-warehouse projections, aliasing, preview/save and lineage inspection. See [warehouse projection guide](docs/V3_WAREHOUSE_PROJECTION.md). No registration in the live app; no physical Databricks writes.
+
+
+Calculated field cards in the isolated Databricks Designer allow explicit ordered inputs, result type and documented expression alongside direct mappings. See [derived projection guide](docs/V3_DERIVED_PROJECTION.md). Expressions are not executed or SQL-validated.

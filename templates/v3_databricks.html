@@ -44,11 +44,11 @@
       </tbody></table></div>
       {% if not detail.fields %}<p>No stored fields on this page.</p>{% endif %}
       {% if detail.fields|length == page_size %}<a href="{{ url_for('v3_databricks.screen', q=query, object=detail.object.id, after_position=detail.fields[-1].ordinal_position, after_field=detail.fields[-1].id) }}">Next field page</a>{% endif %}
-      <h3>Direct lineage</h3>
-      {% if not lineage %}<p>No direct mappings on this page.</p>{% endif %}
-      <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Direct lineage">
-      <table id="qb14-lineage"><thead><tr><th scope="col">Source object / field</th><th scope="col">Destination</th><th scope="col">Reviewed revision</th><th scope="col">Status</th></tr></thead><tbody>
-      {% for item in lineage %}<tr><td>{{ item.source_object_name }}.{{ item.source_name }}</td><td>{{ item.target_name }}</td><td>{{ item.source_revision }}</td><td>{{ 'Source changed — review required' if item.current_source_revision != item.source_revision else 'Source revision unchanged' }}</td></tr>{% endfor %}
+      <h3>Field lineage</h3>
+      {% if not lineage %}<p>No mappings on this page.</p>{% endif %}
+      <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Field lineage">
+      <table id="qb14-lineage"><thead><tr><th scope="col">Ordered source inputs</th><th scope="col">Destination</th><th scope="col">Mapping / expression</th><th scope="col">Status</th></tr></thead><tbody>
+      {% for item in lineage %}<tr><td><ol class="qb14-input-list">{% for input in item.inputs %}<li>{{ input.source_object_name }}.{{ input.source_name }}<br><small>Reviewed revision {{ input.source_revision }} · Current {{ input.current_source_revision }}</small></li>{% endfor %}</ol></td><td>{{ item.target_name }}</td><td>{{ 'Calculated' if item.kind == 'derived' else 'Direct' }}{% if item.kind == 'derived' %}<pre class="qb14-expression">{{ item.expression }}</pre><small>Documented expression — not executed or SQL-validated</small>{% endif %}</td><td>{{ 'Source changed — review required' if item.source_changed else 'Source revision unchanged' }}</td></tr>{% endfor %}
       </tbody></table></div>
       {% if lineage|length == page_size %}<a href="{{ url_for('v3_databricks.screen', q=query, object=detail.object.id, after_lineage=lineage[-1].id) }}">Next lineage page</a>{% endif %}
       {% else %}<h2>Select a warehouse object</h2><p>Choose a table or view to inspect its fields and lineage.</p>{% endif %}
