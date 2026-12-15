@@ -426,6 +426,13 @@ class MetadataRepository(Protocol):
                                mappings: list[dict], *, preview_digest: str, actor: str) -> dict: ...
 
 
+    def preview_multi_projection(self, model_id: str, namespace_id: str, technical_key: str,
+                                 kind: str, upstream_objects: list[dict], mappings: list[dict]) -> dict: ...
+    def commit_multi_projection(self, model_id: str, namespace_id: str, technical_key: str,
+                                kind: str, upstream_objects: list[dict], mappings: list[dict],
+                                *, preview_digest: str, actor: str) -> dict: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -1330,12 +1337,8 @@ class SQLiteMetadataRepository:
 
 
     @staticmethod
-    def _derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
-                                 source_object_id, expected_source_revision, mappings,
-                                 *, upstream_layer="source"):
-        plan = SQLiteMetadataRepository._projection_context(
-            conn, model_id, namespace_id, technical_key, kind,
-            source_object_id, expected_source_revision, upstream_layer=upstream_layer)
+    def _projection_fields(conn, model_id, upstream_ids, mappings):
+        """Validate ordered direct/derived fields against explicitly declared objects."""
         if not isinstance(mappings, list) or not 1 <= len(mappings) <= 1000:
             raise ValueError("Define between 1 and 1000 destination fields")
         aliases, fields = set(), []
@@ -1372,10 +1375,10 @@ class SQLiteMetadataRepository:
                     raise ValueError("Invalid input revision or duplicate input")
                 seen.add(field_id)
                 row = conn.execute(
-                    "SELECT * FROM v3_field WHERE model_id=? AND object_id=? AND id=?",
-                    (model_id, source_object_id, field_id)).fetchone()
-                if row is None:
-                    raise StoreError("Input is outside the selected source object")
+                    "SELECT * FROM v3_field WHERE model_id=? AND id=?",
+                    (model_id, field_id)).fetchone()
+                if row is None or row["object_id"] not in upstream_ids:
+                    raise StoreError("Input is outside the selected source object(s)")
                 original = field_record(row)
                 if original["revision"] != revision:
                     raise StaleRevision("Input field changed since selection")
@@ -1396,6 +1399,17 @@ class SQLiteMetadataRepository:
                               "description": None, "expression": expression}
             fields.append({"kind": mode, "inputs": originals,
                            "destination": field_values(attributes)})
+        return fields
+
+    @staticmethod
+    def _derived_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                 source_object_id, expected_source_revision, mappings,
+                                 *, upstream_layer="source"):
+        plan = SQLiteMetadataRepository._projection_context(
+            conn, model_id, namespace_id, technical_key, kind,
+            source_object_id, expected_source_revision, upstream_layer=upstream_layer)
+        fields = SQLiteMetadataRepository._projection_fields(
+            conn, model_id, {source_object_id}, mappings)
         if upstream_layer == "warehouse":
             SQLiteMetadataRepository._validate_upstream_graph(
                 conn, model_id, {item["id"] for field in fields for item in field["inputs"]})
@@ -1537,6 +1551,67 @@ class SQLiteMetadataRepository:
             plan = self._derived_projection_plan(
                 conn, model_id, namespace_id, technical_key, kind, upstream_object_id,
                 expected_upstream_revision, mappings, upstream_layer="warehouse")
+            if self._dictionary_edit_digest(plan) != preview_digest:
+                raise StaleRevision("Projection differs from reviewed plan")
+            return self._persist_projection(conn, plan, actor)
+
+
+    @staticmethod
+    def _multi_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                               upstream_objects, mappings):
+        """Create metadata only, never infer joins between upstream objects."""
+        if not isinstance(upstream_objects, list) or not 2 <= len(upstream_objects) <= 64:
+            raise ValueError("Declare between 2 and 64 upstream objects")
+        objects, ids, target = [], set(), None
+        for item in upstream_objects:
+            if not isinstance(item, dict) or set(item) != {"object_id", "expected_revision", "layer"}:
+                raise ValueError("Explicit upstream object ID, revision and layer required")
+            identifier = canonical_uuid(item["object_id"])
+            if identifier in ids:
+                raise ValueError("Duplicate upstream object")
+            ids.add(identifier)
+            context = SQLiteMetadataRepository._projection_context(
+                conn, model_id, namespace_id, technical_key, kind,
+                identifier, item["expected_revision"], upstream_layer=item["layer"])
+            if target is None:
+                target = {"model_id": context["model_id"], "target_namespace": context["target_namespace"],
+                          "target": context["target"]}
+            # Record the exact namespace as part of the preview. Object IDs,
+            # not labels or guessed names, identify each input.
+            original = context["source_object"]
+            scope = conn.execute("SELECT * FROM v3_namespace WHERE model_id=? AND id=?",
+                                 (model_id, original["namespace_id"])).fetchone()
+            if scope is None:
+                raise StoreError("Upstream namespace unavailable")
+            objects.append({"object": original, "namespace": dict(scope)})
+        fields = SQLiteMetadataRepository._projection_fields(conn, model_id, ids, mappings)
+        actual = {item["object_id"] for field in fields for item in field["inputs"]}
+        if actual != ids:
+            raise ValueError("Every declared upstream object must contribute an input")
+        # Both layers are checked, including deliberately malformed historical
+        # source mappings. New destination identity cannot create a back edge.
+        SQLiteMetadataRepository._validate_upstream_graph(
+            conn, model_id, {item["id"] for field in fields for item in field["inputs"]})
+        return {**target, "version": 4, "upstream_objects": objects, "fields": fields,
+                "expression_validation": "metadata_only_not_parsed_or_executed",
+                "relationship_validation": "not_defined_no_joins_inferred"}
+
+    def preview_multi_projection(self, model_id, namespace_id, technical_key, kind,
+                                 upstream_objects, mappings):
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._multi_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                               upstream_objects, mappings)
+        return {"plan": plan, "preview_digest": self._dictionary_edit_digest(plan)}
+
+    def commit_multi_projection(self, model_id, namespace_id, technical_key, kind,
+                                upstream_objects, mappings, *, preview_digest, actor):
+        key(actor)
+        if not isinstance(preview_digest, str) or len(preview_digest) != 64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._multi_projection_plan(conn, model_id, namespace_id, technical_key, kind,
+                                               upstream_objects, mappings)
             if self._dictionary_edit_digest(plan) != preview_digest:
                 raise StaleRevision("Projection differs from reviewed plan")
             return self._persist_projection(conn, plan, actor)
