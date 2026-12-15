@@ -16,7 +16,7 @@
   <p class="muted">Design / Databricks Designer</p>
   <h1>Databricks Designer</h1>
   <p class="muted">Browse shared warehouse metadata and inspect explicit source lineage. No physical SQL or data changes.</p>
-  {% if can_write %}<p><a class="button-link primary" href="{{ url_for('v3_databricks.new_projection') }}">New warehouse object</a></p>{% else %}<p role="status">Read-only access.</p>{% endif %}
+  {% if can_write %}<p><a class="button-link primary" href="{{ url_for('v3_databricks.new_projection') }}">New warehouse object</a> <a class="button-link secondary" href="{{ url_for('v3_databricks.multi_new') }}">Multiple upstream objects</a></p>{% else %}<p role="status">Read-only access.</p>{% endif %}
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Warehouse directory">
       <h2>Warehouse objects</h2>

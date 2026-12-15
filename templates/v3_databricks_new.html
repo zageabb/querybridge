@@ -14,10 +14,15 @@
 <header class="topbar"><div><div class="brand">QueryBridge</div><div class="subtitle">V3 metadata design preview</div></div></header>
 <main class="qb13-page">
   <p><a href="{{ url_for('v3_databricks.screen') }}">Databricks Designer</a> / New warehouse object</p>
-  <h1>New warehouse object</h1>
-  <p class="muted">Select fields from one source or warehouse table or view, choose destination names and document calculated fields before reviewing mappings.</p>
+  <h1>{{ 'Configure multi-object mappings' if multi_mode else 'New warehouse object' }}</h1>
+  <p class="muted">{% if multi_mode %}Choose mappings from all declared upstream objects. Every object must contribute an input. No joins are inferred; expressions are documentation only.{% else %}Select fields from one source or warehouse table or view, choose destination names and document calculated fields before reviewing mappings. <a href="{{ url_for('v3_databricks.multi_new') }}">Use multiple upstream objects</a>{% endif %}</p>
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Upstream object selection">
+      {% if multi_mode %}
+      <h2>Selected upstream objects</h2>
+      <ol class="qb14-scope-list">{% for entry in chosen %}<li>{{ entry.label }} · {{ entry.object.layer }}</li>{% endfor %}</ol>
+      <a href="{{ url_for('v3_databricks.multi_new', upstream=tokens) }}">Change upstream objects</a>
+      {% else %}
       <h2>Upstream object</h2>
       <p>Choose upstream layer:</p>
       <div class="qb13-actions" id="qb14-upstream-layer">
@@ -53,15 +58,17 @@
       {% for item in objects %}<li>{% if upstream_layer == 'warehouse' and item.assignment != 'assigned' %}<span>{{ item.technical_key }} — unassigned namespace</span>{% else %}<a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %} href="{{ url_for('v3_databricks.new_projection', q=query, source=item.id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}"><strong>{{ item.technical_key }}</strong><span>{{ item.system_key }} / {{ item.instance_key }}</span><span>{{ item.catalog }}.{{ item.schema_name }} · {{ item.kind }}</span></a>{% endif %}</li>{% endfor %}
       </ul>
       {% if objects|length == page_size %}<a href="{{ url_for('v3_databricks.new_projection', q=query, after_name=objects[-1].technical_key, after_id=objects[-1].id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}">Next upstream page</a>{% endif %}
+      {% endif %}
     </section>
     <section class="panel qb13-editor" aria-label="Target projection">
       {% if not detail %}<h2>Select an upstream object</h2>
       {% elif too_many %}<h2>Source object exceeds this editor's limit</h2><p>More than 1,000 fields. No partial projection is loaded. A larger-object workflow is required.</p>
       {% elif not detail.fields %}<h2>{{ detail.object.technical_key }}</h2><p>This source object has no fields.</p>
       {% else %}
-      <h2>Target fields — {{ detail.object.technical_key }}</h2>
-      <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }}</p>
-      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-derived-preview-url="{{ url_for('v3_databricks.derived_preview') }}" data-derived-commit-url="{{ url_for('v3_databricks.derived_commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-upstream-layer="{{ upstream_layer }}" data-chain-preview-url="{{ url_for('v3_databricks.chain_preview') }}" data-chain-commit-url="{{ url_for('v3_databricks.chain_commit') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
+      <h2>{% if multi_mode %}Target fields — {{ chosen|length }} upstream objects{% else %}Target fields — {{ detail.object.technical_key }}{% endif %}</h2>
+      {% if not multi_mode %}<p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }}</p>{% endif %}
+      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-derived-preview-url="{{ url_for('v3_databricks.derived_preview') }}" data-derived-commit-url="{{ url_for('v3_databricks.derived_commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-upstream-layer="{{ upstream_layer }}" data-chain-preview-url="{{ url_for('v3_databricks.chain_preview') }}" data-chain-commit-url="{{ url_for('v3_databricks.chain_commit') }}" data-multi-mode="{{ 'yes' if multi_mode else 'no' }}" data-multi-preview-url="{{ url_for('v3_databricks.multi_preview') }}" data-multi-commit-url="{{ url_for('v3_databricks.multi_commit') }}" {% if not multi_mode %}data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}"{% endif %}>
+        {% if multi_mode %}<div hidden id="qb14-multi-objects">{% for entry in chosen %}<span data-object-id="{{ entry.object.id }}" data-object-layer="{{ entry.object.layer }}" data-object-revision="{{ entry.object.revision }}"></span>{% endfor %}</div>{% endif %}
         <p id="qb14-status" role="status" aria-live="polite">Loading editor…</p>
         <noscript><p>JavaScript is required to review and create a projection.</p></noscript>
         <fieldset id="qb14-inputs" disabled>
@@ -71,15 +78,15 @@
           <label>Target technical name<input id="qb14-name" maxlength="512" required></label>
           <label>Object type<select id="qb14-kind"><option value="table">Table</option><option value="view">View</option></select></label>
           </div>
-          {% if namespaces|length == page_size %}<p><a href="{{ url_for('v3_databricks.new_projection', q=query, source=detail.object.id, after_namespace=namespaces[-1].id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}">Next target namespace page</a></p>{% endif %}
+          {% if namespaces|length == page_size %}<p><a href="{% if multi_mode %}{{ url_for('v3_databricks.multi_new', upstream=tokens, edit=1, after_namespace=namespaces[-1].id) }}{% else %}{{ url_for('v3_databricks.new_projection', q=query, source=detail.object.id, after_namespace=namespaces[-1].id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}{% endif %}">Next target namespace page</a></p>{% endif %}
           <h3>Choose upstream fields</h3>
           <p>Types and nullability are copied; original fields remain unchanged.</p>
           <label for="qb14-filter">Filter visible fields</label><input id="qb14-filter" maxlength="512">
           <div class="qb13-actions"><button type="button" class="secondary" id="qb14-select">Select visible</button><button type="button" class="secondary" id="qb14-clear">Clear visible</button><span id="qb14-count" role="status">0 selected</span></div>
           <div id="qb14-fields">
           {% for field in detail.fields %}
-          <div class="qb14-field" data-field-id="{{ field.id }}" data-revision="{{ field.revision }}" data-name="{{ field.technical_key }}">
-            <label class="qb14-check"><input type="checkbox" data-select> {{ field.technical_key }}</label>
+          <div class="qb14-field" data-field-id="{{ field.id }}" data-revision="{{ field.revision }}" data-name="{{ field.technical_key }}" data-qualified-name="{{ field.qualified_name if multi_mode else field.technical_key }}" data-object-id="{{ field.object_id }}">
+            <label class="qb14-check"><input type="checkbox" data-select> {{ field.qualified_name if multi_mode else field.technical_key }}</label>
             <span>{{ field.data_type or 'Unknown type' }} · {{ 'Unknown' if field.nullable is none else ('Nullable' if field.nullable else 'Not nullable') }}</span>
             <label>Destination name<input data-alias maxlength="512" value="{{ field.technical_key }}" disabled></label>
           </div>
@@ -107,7 +114,7 @@
           </template>
           <template id="qb14-input-template">
             <div class="qb14-derived-input">
-              <label>Source field<select data-input-field><option value="">Choose field</option>{% for field in detail.fields %}<option value="{{ field.id }}">{{ field.technical_key }}</option>{% endfor %}</select></label>
+              <label>Source field<select data-input-field><option value="">Choose field</option>{% for field in detail.fields %}<option value="{{ field.id }}">{{ field.qualified_name if multi_mode else field.technical_key }}</option>{% endfor %}</select></label>
               <div class="qb13-actions"><button type="button" class="secondary" data-up>Move up</button><button type="button" class="secondary" data-down>Move down</button><button type="button" class="secondary" data-remove-input>Remove input</button></div>
             </div>
           </template>

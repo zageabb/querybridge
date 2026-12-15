@@ -776,3 +776,6 @@ Calculated field cards in the isolated Databricks Designer allow explicit ordere
 
 
 The isolated Databricks Designer supports warehouse-to-warehouse projections using the upstream layer and namespace picker, with immediate lineage navigation between warehouse objects and Source Manager. See the derived projection guide. No physical database writes.
+
+
+Choose Multiple upstream objects in the isolated Databricks Designer to assemble a mixed source/warehouse selection and map fields from several objects. No joins are inferred; see the derived projection guide.

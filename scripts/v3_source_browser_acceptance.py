@@ -400,6 +400,54 @@ def browser_acceptance(browser, expect, output):
             expect(viewer.locator("#qb14-lineage")).to_contain_text("REPORT_VALUE")
             expect(viewer.get_by_role("link", name="Use as upstream")).to_have_count(0)
             checks[current] = True
+
+            current = "B18_multi_object_projection"
+            page.goto(origin + warehouse_path)
+            page.get_by_role("link", name="Multiple upstream objects", exact=True).click()
+            page.locator("#qb14-multi-query").fill("ORDERS")
+            page.get_by_role("button", name="Search objects").click()
+            page.get_by_role("link", name="Add ORDERS", exact=True).click()
+            expect(page.locator("#qb14-multi-count")).to_have_text("1")
+            page.get_by_role("link", name="Databricks objects", exact=True).click()
+            page.locator("#qb14-multi-query").fill("ORDER_SUMMARY")
+            page.get_by_role("button", name="Search objects").click()
+            page.get_by_role("link", name="Add ORDER_SUMMARY", exact=True).click()
+            expect(page.locator("#qb14-multi-count")).to_have_text("2")
+            page.get_by_role("link", name="Configure mappings", exact=True).click()
+            expect(page.locator("#qb14-inputs")).to_be_enabled()
+            page.locator("#qb14-namespace").select_option(target_ns)
+            page.locator("#qb14-name").fill("MULTI_SUMMARY")
+            order_row = page.locator(".qb14-field").filter(has_text="ORDERS.ORDER_ID")
+            order_row.locator("[data-select]").check()
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-status")).to_contain_text("Every declared")
+            page.locator("#qb14-add-calculated").click()
+            card = page.locator(".qb14-calculated").first
+            card.locator("[data-derived-name]").fill("COMBINED_VALUE")
+            card.locator("[data-derived-type]").fill("DECIMAL(20,2)")
+            card.locator("[data-derived-expression]").fill("ORDERS.NET_AMOUNT + ORDER_SUMMARY.ORDER_VALUE")
+            card.locator("[data-input-field]").first.select_option(fixture["amount"])
+            card.locator("[data-add-input]").click()
+            card.locator("[data-input-field]").nth(1).select_option(value_id)
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("COMBINED_VALUE")
+            expect(page.locator("#qb14-review-rows")).to_contain_text("ORDER_SUMMARY.ORDER_VALUE")
+            assert repo.search_dictionary_objects(model, "warehouse", query="MULTI_SUMMARY") == []
+            for width in (1440, 1280, 1024, 768, 390):
+                page.set_viewport_size({"width":width,"height":920})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                if width in (1440,390):
+                    page.screenshot(path=str(output / ("qb14-multi-"+str(width)+".png")), full_page=True)
+            page.locator("#qb14-save").click()
+            expect(page.locator("#qb14-target-heading")).to_have_text("MULTI_SUMMARY")
+            result = repo.search_dictionary_objects(model,"warehouse",query="MULTI_SUMMARY")[0]
+            lineage = repo.list_projection_lineage(model,result.id)
+            derived = next(item for item in lineage if item["kind"] == "derived")
+            assert [i["source_field_id"] for i in derived["inputs"]] == [fixture["amount"],value_id]
+            viewer.goto(origin + warehouse_path + "?object=" + result.id)
+            expect(viewer.locator("#qb14-lineage")).to_contain_text("COMBINED_VALUE")
+            expect(viewer.get_by_role("link", name="Multiple upstream objects", exact=True)).to_have_count(0)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -411,7 +459,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 16 and all(checks.values()),
+                "passed": len(checks) == 17 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -437,7 +485,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 16 automated synthetic Chromium acceptance groups")
+    print("PASS: 17 automated synthetic Chromium acceptance groups")
     return 0
 
 

@@ -12,6 +12,9 @@
   const calculated = el("qb14-calculated-fields"), addCalculated = el("qb14-add-calculated");
   const sourceById = new Map(rows.map(row => [row.dataset.fieldId, row]));
   const isChain = root.dataset.upstreamLayer === "warehouse";
+  const isMulti = root.dataset.multiMode === "yes";
+  const upstreamObjects = Array.from(root.querySelectorAll("#qb14-multi-objects [data-object-id]"), node =>
+    ({object_id:node.dataset.objectId,layer:node.dataset.objectLayer,expected_revision:Number(node.dataset.objectRevision)}));
   let csrf = null, busy = false, dirty = false, reviewed = null, finished = false;
   const checked = row => row.querySelector("[data-select]");
   const alias = row => row.querySelector("[data-alias]");
@@ -68,8 +71,15 @@
       throw new Error("Select fields and enter their destination names.");
     if (new Set(names).size !== names.length) throw new Error("Destination names must be unique.");
     if (names.length > 1000) throw new Error("Maximum 1,000 destination fields.");
-    if (!derived.length && !isChain) return {...base,selections};
+    if (!derived.length && !isChain && !isMulti) return {...base,selections};
     const mappings = selections.map(({technical_key, ...input}) => ({kind:"direct",technical_key,inputs:[input]}));
+    if (isMulti) {
+      const {source_object_id, expected_source_revision, ...target} = base;
+      const all = [...mappings,...derived];
+      const used = new Set(all.flatMap(item => item.inputs.map(input => sourceById.get(input.source_field_id).dataset.objectId)));
+      if (upstreamObjects.some(obj => !used.has(obj.object_id))) throw new Error("Every declared upstream object must contribute a field.");
+      return {...target,upstream_objects:upstreamObjects,mappings:all};
+    }
     if (isChain) {
       const {source_object_id, expected_source_revision, ...target} = base;
       return {...target,upstream_object_id:source_object_id,expected_upstream_revision:expected_source_revision,mappings:[...mappings,...derived]};
@@ -96,7 +106,7 @@
   }
   root.addEventListener("input", event => {
     if (event.target === filter) {
-      for (const row of rows) row.hidden = !row.dataset.name.toLowerCase().includes(filter.value.toLowerCase());
+      for (const row of rows) row.hidden = !row.dataset.qualifiedName.toLowerCase().includes(filter.value.toLowerCase());
       return;
     }
     invalidate();
@@ -153,10 +163,10 @@
       const draft = read();
       busy = true; refresh(); status.textContent = "Validating mappings…";
       const mixed = Object.hasOwn(draft, "mappings");
-      const result = await request(isChain ? root.dataset.chainPreviewUrl : mixed ? root.dataset.derivedPreviewUrl : root.dataset.previewUrl, draft);
+      const result = await request(isMulti ? root.dataset.multiPreviewUrl : isChain ? root.dataset.chainPreviewUrl : mixed ? root.dataset.derivedPreviewUrl : root.dataset.previewUrl, draft);
       for (const field of result.plan.fields) {
         const tr = document.createElement("tr");
-        const sourceNames = (field.inputs || [field.source]).map(input => input.technical_key).join(" → ");
+        const sourceNames = (field.inputs || [field.source]).map(input => isMulti ? sourceById.get(input.id).dataset.qualifiedName : input.technical_key).join(" → ");
         for (const value of [sourceNames,field.destination.technical_key,
           field.destination.data_type,field.destination.nullable === null ? "Unknown" : field.destination.nullable ? "Yes" : "No",
           field.kind === "derived" ? "Calculated (documentation only): " + field.destination.expression : "Direct"]) {
@@ -177,7 +187,7 @@
     try {
       if (JSON.stringify(read()) !== JSON.stringify(reviewed.draft)) {invalidate(); return;}
       busy = true; refresh(); status.textContent = "Saving projection…";
-      const result = await request(isChain ? root.dataset.chainCommitUrl : reviewed.mixed ? root.dataset.derivedCommitUrl : root.dataset.commitUrl, {...reviewed.draft,preview_digest:reviewed.digest});
+      const result = await request(isMulti ? root.dataset.multiCommitUrl : isChain ? root.dataset.chainCommitUrl : reviewed.mixed ? root.dataset.derivedCommitUrl : root.dataset.commitUrl, {...reviewed.draft,preview_digest:reviewed.digest});
       const next = route(root.dataset.screenUrl); next.searchParams.set("object",result.object.id);
       finished = true; dirty = false; status.textContent = "Saved. Opening stored lineage.";
       location.assign(next.href);
