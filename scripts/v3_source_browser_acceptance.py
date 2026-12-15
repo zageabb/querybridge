@@ -351,6 +351,55 @@ def browser_acceptance(browser, expect, output):
             expect(viewer.locator("#qb14-lineage")).to_contain_text("ADJUSTED_AMOUNT")
             expect(viewer.get_by_role("link", name="New warehouse object")).to_have_count(0)
             checks[current] = True
+
+            current = "B17_warehouse_chain"
+            raw = repo.search_dictionary_objects(model, "warehouse", query="ORDER_SUMMARY")[0]
+            system = repo.create_system(model, "Curated Databricks", actor="fixture-setup")
+            instance = repo.create_instance(model, system, "Reporting", actor="fixture-setup")
+            target_ns = repo.create_namespace(model, instance, "warehouse", catalog="curated",
+                                               schema_name="reporting", actor="fixture-setup")
+            page.goto(origin + warehouse_path)
+            page.get_by_role("link", name="New warehouse object").click()
+            page.get_by_role("link", name="Databricks objects").click()
+            page.locator("#qb14-source-search").fill("ORDER_SUMMARY")
+            page.get_by_role("button", name="Search warehouses").click()
+            expect(page.locator(".qb13-object-list li")).to_have_count(1)
+            page.locator(".qb13-object-list a").first.click()
+            expect(page.locator("#qb14-inputs")).to_be_enabled()
+            expect(page.locator("#qb14-projection")).to_have_attribute("data-upstream-layer", "warehouse")
+            page.locator("#qb14-namespace").select_option(target_ns)
+            page.locator("#qb14-name").fill("CURATED_SUMMARY")
+            page.locator(".qb14-field").filter(has_text="ORDER_KEY").locator("[data-select]").check()
+            page.locator("#qb14-add-calculated").click()
+            card = page.locator(".qb14-calculated").first
+            card.locator("[data-derived-name]").fill("REPORT_VALUE")
+            card.locator("[data-derived-type]").fill("DECIMAL(20,2)")
+            card.locator("[data-derived-expression]").fill("ORDER_VALUE * 2")
+            raw_fields = repo.list_fields(model, raw.id)
+            value_id = next(f.id for f in raw_fields if f.technical_key == "ORDER_VALUE")
+            card.locator("[data-input-field]").first.select_option(value_id)
+            page.locator("#qb14-preview").click()
+            expect(page.locator("#qb14-review-rows")).to_contain_text("REPORT_VALUE")
+            assert repo.list_objects(model, target_ns) == []
+            for width in (1440, 1280, 1024, 768, 390):
+                page.set_viewport_size({"width": width, "height": 920})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                if width in (1440, 390):
+                    page.screenshot(path=str(output / ("qb14-chain-" + str(width) + ".png")), full_page=True)
+            page.locator("#qb14-save").click()
+            expect(page.locator("#qb14-target-heading")).to_have_text("CURATED_SUMMARY")
+            curated = repo.search_dictionary_objects(model, "warehouse", query="CURATED_SUMMARY")[0]
+            lineage = repo.list_projection_lineage(model, curated.id)
+            assert all(i["source_object_id"] == raw.id for row in lineage for i in row["inputs"])
+            assert curated.namespace_id == target_ns
+            page.get_by_role("link", name="ORDER_SUMMARY.ORDER_VALUE", exact=True).click()
+            expect(page.locator("#qb14-target-heading")).to_have_text("ORDER_SUMMARY")
+            page.get_by_role("link", name="ORDERS.NET_AMOUNT", exact=True).click()
+            expect(page.locator(".qb13-editor h2")).to_have_text("ORDERS")
+            viewer.goto(origin + warehouse_path + "?object=" + curated.id)
+            expect(viewer.locator("#qb14-lineage")).to_contain_text("REPORT_VALUE")
+            expect(viewer.get_by_role("link", name="Use as upstream")).to_have_count(0)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -362,7 +411,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 15 and all(checks.values()),
+                "passed": len(checks) == 16 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -388,7 +437,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 15 automated synthetic Chromium acceptance groups")
+    print("PASS: 16 automated synthetic Chromium acceptance groups")
     return 0
 
 

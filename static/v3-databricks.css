@@ -16,3 +16,9 @@
 .qb14-input-list li { margin-bottom:8px; }
 .qb14-expression { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
 #qb14-review-rows td { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* Keep namespace navigation within the narrow upstream directory. */
+.qb14-scope-list { padding-inline-start:20px; overflow-wrap:anywhere; }
+.qb14-scope-list li { margin:6px 0; }
+#qb14-scope-picker summary { cursor:pointer; overflow-wrap:anywhere; }
+#qb14-upstream-layer { align-items:flex-start; }

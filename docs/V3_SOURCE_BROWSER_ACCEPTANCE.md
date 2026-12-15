@@ -65,3 +65,8 @@ Synthetic host now also provides /design/databricks. Use editor to select ORDERS
 ## B16 — Calculated warehouse fields
 
 Add a calculated field alongside a direct field, choose two source inputs, reorder them, preview and verify no write, change expression to invalidate preview, preview and save. Inspect persisted ordered lineage and expression in editor and viewer. Check five CSS widths; desktop/mobile screenshots retained. Expression is documentation only, not SQL validation. Automated acceptance does not replace full manual/visual/zoom/enterprise approval.
+
+
+## B17 — Warehouse chaining
+
+Create a curated object from ORDER_SUMMARY on another synthetic warehouse instance. Switch upstream layer to Databricks objects, select fields and calculated expression, preview without writes, save, inspect recorded immediate input IDs, follow warehouse and source links, check viewer read-only and five viewport widths. Actual design, enterprise access and UDA acceptance separate.

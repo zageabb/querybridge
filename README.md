@@ -773,3 +773,6 @@ The same synthetic host offers `/design/databricks` for direct source-to-warehou
 
 
 Calculated field cards in the isolated Databricks Designer allow explicit ordered inputs, result type and documented expression alongside direct mappings. See [derived projection guide](docs/V3_DERIVED_PROJECTION.md). Expressions are not executed or SQL-validated.
+
+
+The isolated Databricks Designer supports warehouse-to-warehouse projections using the upstream layer and namespace picker, with immediate lineage navigation between warehouse objects and Source Manager. See the derived projection guide. No physical database writes.
