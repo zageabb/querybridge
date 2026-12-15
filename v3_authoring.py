@@ -122,3 +122,17 @@ class WarehouseProjection(DictionaryAuthoring):
         return self._repository.commit_warehouse_chain(
             model_id, namespace_id, technical_key, kind, upstream_object_id,
             expected_upstream_revision, mappings, preview_digest=preview_digest, actor=actor)
+
+
+    def preview_multi(self, *, actor, model_id, namespace_id, technical_key, kind,
+                      upstream_objects, mappings):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.preview_multi_projection(
+            model_id, namespace_id, technical_key, kind, upstream_objects, mappings)
+
+    def commit_multi(self, *, actor, model_id, namespace_id, technical_key, kind,
+                     upstream_objects, mappings, preview_digest):
+        self._projection_access(actor, model_id, write=True)
+        return self._repository.commit_multi_projection(
+            model_id, namespace_id, technical_key, kind, upstream_objects, mappings,
+            preview_digest=preview_digest, actor=actor)
