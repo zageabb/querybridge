@@ -5,10 +5,10 @@ from dataclasses import asdict
 import secrets
 import sqlite3
 
-from flask import Blueprint, abort, g, jsonify, render_template, request, session
+from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, session
 
 from v3_authoring import AuthoringDenied, WarehouseProjection
-from v3_metadata import StoreError, StaleRevision, canonical_uuid, key
+from v3_metadata import StoreError, StaleRevision, canonical_uuid, directory_layer, key
 
 PAGE_SIZE = 50
 TOKEN_KEY = "qb14_csrf"
@@ -115,11 +115,11 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
     required_projection = ("namespace_id", "technical_key", "kind", "source_object_id",
                            "expected_source_revision", "selections")
 
-    def search(layer):
+    def search(layer, *, namespace_id=None):
         query = request.args.get("q", "")
         return query, service.search(
             actor=g.qb14_actor, model_id=model_id, layer=layer, query=query,
-            after=cursor("after_name", "after_id"), limit=PAGE_SIZE)
+            namespace_id=namespace_id, after=cursor("after_name", "after_id"), limit=PAGE_SIZE)
 
     def get_detail(layer, identifier, *, after=None, limit=PAGE_SIZE):
         value = repository.dictionary_detail(model_id, layer, identifier,
@@ -139,24 +139,39 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
                                   after_id=request.args.get("after_lineage"), limit=PAGE_SIZE) if selected else []
         return render_template("v3_databricks.html", query=query, objects=objects,
                                detail=detail, lineage=lineage, can_write=can_write(),
+                               source_navigation="v3_sources.screen" in current_app.view_functions,
                                page_size=PAGE_SIZE)
 
     @bp.get(base + "/new")
     def new_projection():
         if not can_write():
             abort(403)
-        query, objects = search("source")
+        upstream_layer = directory_layer(request.args.get("upstream_layer", "source"))
+        upstream_namespace = request.args.get("upstream_namespace") or None
+        upstream_scope = None
+        if upstream_namespace is not None:
+            upstream_scope = repository.get_dictionary_namespace(model_id, upstream_layer, upstream_namespace)
+            if upstream_scope is None or (upstream_layer == "warehouse" and upstream_scope["assignment"] != "assigned"):
+                abort(404)
+        scope_query = request.args.get("scope_q", "")
+        upstream_scopes = repository.list_dictionary_namespaces(
+            model_id, upstream_layer, query=scope_query,
+            after_id=request.args.get("after_scope"), limit=PAGE_SIZE)
+        query, objects = search(upstream_layer, namespace_id=upstream_namespace)
         selected = request.args.get("source")
         detail = None
         too_many = False
         if selected:
-            detail = get_detail("source", selected, limit=200)
+            detail = get_detail(upstream_layer, selected, limit=200)
+            if (upstream_namespace and detail["object"]["namespace_id"] != upstream_namespace
+                    or upstream_layer == "warehouse" and detail["object"]["assignment"] != "assigned"):
+                abort(404)
             # Collect all eligible fields, not only the first page. Commit still
             # revalidates every selected field and the source object's revision.
             last = detail["fields"]
             while len(last) == 200:
                 tail = last[-1]
-                page = get_detail("source", selected,
+                page = get_detail(upstream_layer, selected,
                                   after=(tail["ordinal_position"], tail["id"]), limit=200)
                 if page["object"] != detail["object"]:
                     raise StaleRevision("Source object changed while browsing")
@@ -173,6 +188,8 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
             model_id, "warehouse", after_id=request.args.get("after_namespace"), limit=PAGE_SIZE)
         return render_template("v3_databricks_new.html", query=query, objects=objects,
                                detail=detail, namespaces=namespaces, too_many=too_many,
+                               upstream_layer=upstream_layer, upstream_scope=upstream_scope,
+                               upstream_scopes=upstream_scopes, scope_query=scope_query,
                                page_size=PAGE_SIZE)
 
     @bp.get(base + "/api/session")
@@ -202,5 +219,19 @@ def databricks_designer_blueprint(repository, *, model_id, identity, authorize):
     def derived_commit():
         data = checked_json((*required_derived, "preview_digest"))
         return jsonify(service.commit_derived(actor=g.qb14_actor, model_id=model_id, **data)), 201
+
+
+    required_chain = ("namespace_id", "technical_key", "kind", "upstream_object_id",
+                      "expected_upstream_revision", "mappings")
+
+    @bp.post(base + "/api/chain/preview")
+    def chain_preview():
+        data = checked_json(required_chain)
+        return jsonify(service.preview_chain(actor=g.qb14_actor, model_id=model_id, **data))
+
+    @bp.post(base + "/api/chain/commit")
+    def chain_commit():
+        data = checked_json((*required_chain, "preview_digest"))
+        return jsonify(service.commit_chain(actor=g.qb14_actor, model_id=model_id, **data)), 201
 
     return bp

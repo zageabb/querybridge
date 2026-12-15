@@ -143,3 +143,81 @@ def test_calculated_editor_prefix_and_stale_input():
         data["preview_digest"] = preview.json["preview_digest"]
         assert client.post(BASE + "/api/derived/commit", json=data, headers=e).status_code == 409
         assert fixture["repo"].search_dictionary_objects(fixture["model"], "warehouse", query="PROJECTED") == []
+
+
+def test_chain_routes_and_scope_navigation():
+    with synthetic_host() as (app, passwords, fixture):
+        client = app.test_client()
+        repo, model = fixture["repo"], fixture["model"]
+        e, v = auth("editor", passwords["editor"]), auth("viewer", passwords["viewer"])
+        first = draft(fixture)
+        e["X-CSRF-Token"] = client.get(BASE + "/api/session", headers=e).json["csrf_token"]
+        preview = client.post(BASE + "/api/preview", json=first, headers=e)
+        first["preview_digest"] = preview.json["preview_digest"]
+        raw = client.post(BASE + "/api/commit", json=first, headers=e).json
+        raw_id = raw["object"]["id"]
+        warehouse = fixture["warehouse_namespace"]
+        other = repo.create_system(model, "Curated warehouse", actor="setup")
+        instance = repo.create_instance(model, other, "Curated instance", actor="setup")
+        target_ns = repo.create_namespace(model, instance, "warehouse", catalog="curated", schema_name="reporting", actor="setup")
+        path = BASE + "/new"
+        args = {"upstream_layer": "warehouse", "upstream_namespace": warehouse, "source": raw_id}
+        page = client.get(path, query_string=args, headers=e, environ_overrides={"SCRIPT_NAME": "/apps/querybridge"})
+        assert page.status_code == 200
+        assert b"DEST_ORDER_ID" in page.data
+        assert b'data-upstream-layer="warehouse"' in page.data
+        assert b"/apps/querybridge/design/databricks/api/chain/preview" in page.data
+        assert client.get(path, headers=v, query_string=args).status_code == 403
+        assert client.get(path, headers=e, query_string={**args, "upstream_namespace": target_ns}).status_code == 404
+        assert client.get(path, headers=e, query_string={**args, "source": fixture["orders"]}).status_code == 404
+        assert client.get(path, headers=e, query_string={**args, "source": fixture["foreign"]}).status_code == 404
+        assert client.get(path, headers=e, query_string={**args, "upstream_layer": "native"}).status_code == 400
+        body = {"namespace_id": target_ns, "technical_key": "CURATED", "kind": "view",
+                "upstream_object_id": raw_id, "expected_upstream_revision": 0,
+                "mappings": [{"kind": "direct", "technical_key": "ORDER_KEY",
+                              "inputs": [{"source_field_id": raw["fields"][0]["id"], "expected_revision": 0}]}]}
+        api = BASE + "/api/chain"
+        assert client.post(api + "/preview", headers=auth("editor", passwords["editor"]), json=body).status_code == 403
+        assert client.post(api + "/preview", headers=e, json={**body, "actor":"spoof"}).status_code == 400
+        plan = client.post(api + "/preview", headers=e, json=body)
+        assert plan.status_code == 200
+        assert repo.list_objects(model, target_ns) == []
+        body["preview_digest"] = plan.json["preview_digest"]
+        assert client.post(api + "/commit", headers={**v, "X-CSRF-Token": e["X-CSRF-Token"]}, json=body).status_code == 403
+        result = client.post(api + "/commit", headers=e, json=body)
+        assert result.status_code == 201
+        target_id = result.json["object"]["id"]
+        page = client.get(BASE, headers=v, query_string={"object": target_id})
+        assert b"PROJECTED.DEST_ORDER_ID" in page.data
+        assert ("/design/databricks?object=" + raw_id).encode() in page.data
+        upstream = client.get(BASE, headers=v, query_string={"object": raw_id})
+        assert b"ORDERS.ORDER_ID" in upstream.data
+        assert ("/design/sources?object=" + fixture["orders"]).encode() in upstream.data
+        assert b"Use as upstream" not in upstream.data
+
+
+def test_chain_cycle_rejected_at_http_boundary():
+    with synthetic_host() as (app, passwords, fixture):
+        client = app.test_client()
+        repo, model = fixture["repo"], fixture["model"]
+        e = auth("editor", passwords["editor"])
+        e["X-CSRF-Token"] = client.get(BASE + "/api/session", headers=e).json["csrf_token"]
+        data = draft(fixture)
+        preview = client.post(BASE + "/api/preview", headers=e, json=data)
+        data["preview_digest"] = preview.json["preview_digest"]
+        raw = client.post(BASE + "/api/commit", headers=e, json=data).json
+        field = raw["fields"][0]["id"]
+        body = {"namespace_id": fixture["warehouse_namespace"], "technical_key": "CHAIN",
+                "kind": "view", "upstream_object_id": raw["object"]["id"],
+                "expected_upstream_revision": 0,
+                "mappings": [{"kind":"direct","technical_key":"ID",
+                              "inputs":[{"source_field_id":field,"expected_revision":0}]}]}
+        plan = client.post(BASE + "/api/chain/preview", headers=e, json=body)
+        assert plan.status_code == 200
+        with repo._connection(read_only=False) as conn:
+            conn.execute("UPDATE v3_lineage_input SET source_field_id=? WHERE lineage_id=?",
+                         (field, raw["lineage"][0]["id"]))
+        assert client.post(BASE + "/api/chain/preview", headers=e, json=body).status_code == 409
+        body["preview_digest"] = plan.json["preview_digest"]
+        assert client.post(BASE + "/api/chain/commit", headers=e, json=body).status_code == 409
+        assert repo.search_dictionary_objects(model, "warehouse", query="CHAIN") == []

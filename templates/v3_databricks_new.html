@@ -15,20 +15,44 @@
 <main class="qb13-page">
   <p><a href="{{ url_for('v3_databricks.screen') }}">Databricks Designer</a> / New warehouse object</p>
   <h1>New warehouse object</h1>
-  <p class="muted">Select fields from one source table or view, choose destination names and document calculated fields before reviewing mappings.</p>
+  <p class="muted">Select fields from one source or warehouse table or view, choose destination names and document calculated fields before reviewing mappings.</p>
   <div class="qb13-layout">
     <section class="panel qb13-directory" aria-label="Upstream object selection">
       <h2>Upstream object</h2>
+      <p>Choose upstream layer:</p>
+      <div class="qb13-actions" id="qb14-upstream-layer">
+        <a class="button-link {{ 'primary' if upstream_layer == 'source' else 'secondary' }}" {% if upstream_layer == 'source' %}aria-current="page"{% endif %} href="{{ url_for('v3_databricks.new_projection', upstream_layer='source') }}">Source systems</a>
+        <a class="button-link {{ 'primary' if upstream_layer == 'warehouse' else 'secondary' }}" {% if upstream_layer == 'warehouse' %}aria-current="page"{% endif %} href="{{ url_for('v3_databricks.new_projection', upstream_layer='warehouse') }}">Databricks objects</a>
+      </div>
+      <details id="qb14-scope-picker" {% if upstream_scope or scope_query or request.args.get('after_scope') %}open{% endif %}>
+        <summary>Choose upstream namespace</summary>
+        <p id="qb14-active-scope">{% if upstream_scope %}{{ upstream_scope.system_key }} / {{ upstream_scope.instance_key }} / {{ upstream_scope.catalog }}.{{ upstream_scope.schema_name }}{% else %}All namespaces{% endif %}</p>
+        <form method="get" action="{{ url_for('v3_databricks.new_projection') }}">
+          <input type="hidden" name="upstream_layer" value="{{ upstream_layer }}">
+          <label for="qb14-scope-query">Find system, instance, catalog or schema</label>
+          <input id="qb14-scope-query" name="scope_q" value="{{ scope_query }}" maxlength="512">
+          <button type="submit" class="secondary">Find namespaces</button>
+        </form>
+        <ul class="qb14-scope-list">
+          <li><a href="{{ url_for('v3_databricks.new_projection', upstream_layer=upstream_layer, q=query) }}">All namespaces</a></li>
+          {% for scope in upstream_scopes %}
+          <li>{% if upstream_layer != 'warehouse' or scope.assignment == 'assigned' %}<a href="{{ url_for('v3_databricks.new_projection', upstream_layer=upstream_layer, upstream_namespace=scope.id, scope_q=scope_query, q=query) }}">{% endif %}{{ scope.system_key }} / {{ scope.instance_key }} / {{ scope.catalog or '(no catalog)' }}.{{ scope.schema_name or '(no schema)' }}{% if scope.module %} / {{ scope.module }}{% endif %}{% if upstream_layer != 'warehouse' or scope.assignment == 'assigned' %}</a>{% else %} — unassigned{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% if upstream_scopes|length == page_size %}<a href="{{ url_for('v3_databricks.new_projection', upstream_layer=upstream_layer, scope_q=scope_query, q=query, after_scope=upstream_scopes[-1].id, upstream_namespace=upstream_scope.id if upstream_scope else none) }}">Next upstream namespace page</a>{% endif %}
+      </details>
       <form method="get" action="{{ url_for('v3_databricks.new_projection') }}">
-        <label for="qb14-source-search">Search source tables</label>
+        <input type="hidden" name="upstream_layer" value="{{ upstream_layer }}">
+        {% if upstream_scope %}<input type="hidden" name="upstream_namespace" value="{{ upstream_scope.id }}">{% endif %}
+        <label for="qb14-source-search">{{ 'Search warehouse tables' if upstream_layer == 'warehouse' else 'Search source tables' }}</label>
         <input id="qb14-source-search" name="q" value="{{ query }}" maxlength="512">
-        <button type="submit" class="primary">Search sources</button>
+        <button type="submit" class="primary">{{ 'Search warehouses' if upstream_layer == 'warehouse' else 'Search sources' }}</button>
       </form>
-      {% if not objects %}<p>No matching source objects.</p>{% endif %}
+      {% if not objects %}<p>No matching {{ 'warehouse' if upstream_layer == 'warehouse' else 'source' }} objects.</p>{% endif %}
       <ul class="qb13-object-list">
-      {% for item in objects %}<li><a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %} href="{{ url_for('v3_databricks.new_projection', q=query, source=item.id) }}"><strong>{{ item.technical_key }}</strong><span>{{ item.system_key }} / {{ item.instance_key }}</span><span>{{ item.catalog }}.{{ item.schema_name }} · {{ item.kind }}</span></a></li>{% endfor %}
+      {% for item in objects %}<li>{% if upstream_layer == 'warehouse' and item.assignment != 'assigned' %}<span>{{ item.technical_key }} — unassigned namespace</span>{% else %}<a {% if detail and detail.object.id == item.id %}aria-current="true"{% endif %} href="{{ url_for('v3_databricks.new_projection', q=query, source=item.id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}"><strong>{{ item.technical_key }}</strong><span>{{ item.system_key }} / {{ item.instance_key }}</span><span>{{ item.catalog }}.{{ item.schema_name }} · {{ item.kind }}</span></a>{% endif %}</li>{% endfor %}
       </ul>
-      {% if objects|length == page_size %}<a href="{{ url_for('v3_databricks.new_projection', q=query, after_name=objects[-1].technical_key, after_id=objects[-1].id) }}">Next source page</a>{% endif %}
+      {% if objects|length == page_size %}<a href="{{ url_for('v3_databricks.new_projection', q=query, after_name=objects[-1].technical_key, after_id=objects[-1].id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}">Next upstream page</a>{% endif %}
     </section>
     <section class="panel qb13-editor" aria-label="Target projection">
       {% if not detail %}<h2>Select an upstream object</h2>
@@ -37,7 +61,7 @@
       {% else %}
       <h2>Target fields — {{ detail.object.technical_key }}</h2>
       <p class="muted">{{ detail.object.system_key }} / {{ detail.object.instance_key }} / {{ detail.object.catalog }}.{{ detail.object.schema_name }}</p>
-      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-derived-preview-url="{{ url_for('v3_databricks.derived_preview') }}" data-derived-commit-url="{{ url_for('v3_databricks.derived_commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
+      <section id="qb14-projection" data-session-url="{{ url_for('v3_databricks.edit_session') }}" data-preview-url="{{ url_for('v3_databricks.preview') }}" data-commit-url="{{ url_for('v3_databricks.commit') }}" data-derived-preview-url="{{ url_for('v3_databricks.derived_preview') }}" data-derived-commit-url="{{ url_for('v3_databricks.derived_commit') }}" data-screen-url="{{ url_for('v3_databricks.screen') }}" data-upstream-layer="{{ upstream_layer }}" data-chain-preview-url="{{ url_for('v3_databricks.chain_preview') }}" data-chain-commit-url="{{ url_for('v3_databricks.chain_commit') }}" data-source-id="{{ detail.object.id }}" data-source-revision="{{ detail.object.revision }}">
         <p id="qb14-status" role="status" aria-live="polite">Loading editor…</p>
         <noscript><p>JavaScript is required to review and create a projection.</p></noscript>
         <fieldset id="qb14-inputs" disabled>
@@ -47,8 +71,8 @@
           <label>Target technical name<input id="qb14-name" maxlength="512" required></label>
           <label>Object type<select id="qb14-kind"><option value="table">Table</option><option value="view">View</option></select></label>
           </div>
-          {% if namespaces|length == page_size %}<p><a href="{{ url_for('v3_databricks.new_projection', q=query, source=detail.object.id, after_namespace=namespaces[-1].id) }}">Next target namespace page</a></p>{% endif %}
-          <h3>Choose source fields</h3>
+          {% if namespaces|length == page_size %}<p><a href="{{ url_for('v3_databricks.new_projection', q=query, source=detail.object.id, after_namespace=namespaces[-1].id, upstream_layer=upstream_layer, upstream_namespace=upstream_scope.id if upstream_scope else none) }}">Next target namespace page</a></p>{% endif %}
+          <h3>Choose upstream fields</h3>
           <p>Types and nullability are copied; original fields remain unchanged.</p>
           <label for="qb14-filter">Filter visible fields</label><input id="qb14-filter" maxlength="512">
           <div class="qb13-actions"><button type="button" class="secondary" id="qb14-select">Select visible</button><button type="button" class="secondary" id="qb14-clear">Clear visible</button><span id="qb14-count" role="status">0 selected</span></div>
@@ -92,7 +116,7 @@
         <section id="qb14-review" hidden aria-labelledby="qb14-review-title">
           <h3 id="qb14-review-title" tabindex="-1">Review validated mappings</h3>
           <p id="qb14-review-target"></p>
-          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Validated mappings"><table><thead><tr><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Type</th><th scope="col">Nullable</th><th scope="col">Mapping / expression</th></tr></thead><tbody id="qb14-review-rows"></tbody></table></div>
+          <div class="qb13-table-scroll" tabindex="0" role="region" aria-label="Validated mappings"><table><thead><tr><th scope="col">Upstream fields</th><th scope="col">Destination</th><th scope="col">Type</th><th scope="col">Nullable</th><th scope="col">Mapping / expression</th></tr></thead><tbody id="qb14-review-rows"></tbody></table></div>
         </section>
       </section>
       {% endif %}
