@@ -9,14 +9,21 @@ import re
 from threading import Thread
 
 from werkzeug.serving import make_server
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
 from scripts.v3_source_test_host import BASE, synthetic_host
+from scripts.v3_relationship_browser_acceptance import (
+    TEST_PREFIX, prepare_relationship_fixture, manual_relationship_acceptance, policy_acceptance,
+)
 
 
 @contextmanager
 def running_host():
     with synthetic_host() as (app, passwords, fixture):
-        server = make_server("127.0.0.1", 0, app, threaded=True)
+        # A trusted local WSGI mount exercises SCRIPT_NAME without relying on
+        # client-supplied forwarded headers or altering the deployed proxy.
+        mounted = DispatcherMiddleware(app, {TEST_PREFIX: app})
+        server = make_server("127.0.0.1", 0, mounted, threaded=True)
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -448,6 +455,15 @@ def browser_acceptance(browser, expect, output):
             expect(viewer.locator("#qb14-lineage")).to_contain_text("COMBINED_VALUE")
             expect(viewer.get_by_role("link", name="Multiple upstream objects", exact=True)).to_have_count(0)
             checks[current] = True
+
+            current = "B19_relationship_api_manual"
+            scope = prepare_relationship_fixture(repo, model)
+            relationship_id = manual_relationship_acceptance(page, viewer, origin, scope)
+            checks[current] = True
+
+            current = "B20_relationship_api_policy_prefixed"
+            policy_acceptance(page, viewer, origin, scope, relationship_id)
+            checks[current] = True
         except Exception:
             checks[current] = False
             try:
@@ -459,7 +475,7 @@ def browser_acceptance(browser, expect, output):
             (output / "results.json").write_text(json.dumps({
                 "browser": "chromium", "browser_version": browser.version,
                 "synthetic_only": True, "checks": checks,
-                "passed": len(checks) == 17 and all(checks.values()),
+                "passed": len(checks) == 19 and all(checks.values()),
                 "manual_remaining": ["actual 200% browser zoom", "full keyboard and WCAG audit",
                                      "Figma visual review", "actual UDA and enterprise auth",
                                      "operator restart B12 (covered by unit tests)"],
@@ -485,7 +501,7 @@ def main(argv=None):
             browser_acceptance(browser, expect, args.output)
         finally:
             browser.close()
-    print("PASS: 17 automated synthetic Chromium acceptance groups")
+    print("PASS: 19 automated synthetic Chromium acceptance groups")
     return 0
 
 
