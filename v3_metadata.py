@@ -488,6 +488,9 @@ class MetadataRepository(Protocol):
     def list_relationships(self, model_id: str, layer: str, owner_namespace_id: str,
                            *, after_id: str | None = None, limit: int = 50) -> list[dict]: ...
     def get_relationship(self, model_id: str, layer: str, relationship_id: str) -> dict | None: ...
+    def inherited_relationship_candidate(self, model_id: str, upstream_layer: str,
+                                         relationship_id: str, owner_namespace_id: str,
+                                         left_object_id: str, right_object_id: str) -> dict: ...
 
 
 class SQLiteMetadataRepository:
@@ -1885,3 +1888,164 @@ class SQLiteMetadataRepository:
                 "SELECT id FROM v3_relationship WHERE model_id=? AND owner_namespace_id=? AND id>? ORDER BY id LIMIT ?",
                 (model_id,owner_namespace_id,cursor,limit))]
             return [self._relationship_record(conn,model_id,identifier,layer) for identifier in ids]
+
+    @staticmethod
+    def _inheritance_object(conn, model_id, object_id, layer, instance_id):
+        row = conn.execute(
+            """SELECT o.*,n.instance_id,n.layer,n.assignment FROM v3_object o
+               JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+               WHERE o.model_id=? AND o.id=? AND n.layer=? AND n.instance_id=?
+                 AND n.assignment='assigned' AND o.kind IN ('table','view')""",
+            (model_id,object_id,layer,instance_id)).fetchone()
+        if row is None:
+            raise StoreError("Relationship endpoint outside assigned instance and layer")
+        return dict(row)
+
+    @staticmethod
+    def _inheritance_field(conn, model_id, field_id):
+        row = conn.execute(
+            """SELECT f.*,o.revision AS object_revision,o.kind AS object_kind,
+                      n.layer,n.assignment,n.instance_id
+               FROM v3_field f
+               JOIN v3_object o ON o.model_id=f.model_id AND o.id=f.object_id
+               JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+               WHERE f.model_id=? AND f.id=?""", (model_id,field_id)).fetchone()
+        if row is None:
+            raise StoreError("Missing lineage endpoint")
+        return field_record(row)
+
+    @staticmethod
+    def _inheritance_paths(conn, model_id, target_object_id, upstream_fields, budget):
+        """Find compatible direct paths from explicitly selected target fields.
+
+        No traversal from expressions/derived mappings or by technical name.
+        A terminal is a predicate field of the selected upstream relationship.
+        A warehouse terminal may itself be calculated: the upstream relation
+        already describes that value; only downstream hops must be direct.
+        """
+        ids = [row["id"] for row in conn.execute(
+            "SELECT id FROM v3_field WHERE model_id=? AND object_id=? ORDER BY id LIMIT 1001",
+            (model_id,target_object_id))]
+        if len(ids)>1000:
+            raise StoreError("Inheritance target exceeds 1000-field validation limit")
+        matches = {fid:[] for fid in upstream_fields}
+        for target_id in ids:
+            field = SQLiteMetadataRepository._inheritance_field(conn,model_id,target_id)
+            target, path, seen = field, [], set()
+            while True:
+                budget[0] += 1
+                if budget[0]>20000 or len(path)>32:
+                    raise StoreError("Inheritance lineage validation limit exceeded")
+                fid = field["id"]
+                if fid in seen:
+                    raise StoreError("Circular inheritance lineage")
+                seen.add(fid)
+                if (field["assignment"]!="assigned" or field["object_kind"] not in ("table","view")
+                        or field["layer"] not in ("source","warehouse")):
+                    break
+                if path and fid in upstream_fields:
+                    matches[fid].append({"target":target,"path":path})
+                    break
+                if field["layer"]!="warehouse" or field["expression"] is not None:
+                    break
+                mapping = conn.execute(
+                    "SELECT * FROM v3_lineage WHERE model_id=? AND target_field_id=?",
+                    (model_id,fid)).fetchone()
+                if mapping is None or mapping["kind"]!="direct":
+                    break
+                inputs = conn.execute(
+                    "SELECT * FROM v3_lineage_input WHERE model_id=? AND lineage_id=? ORDER BY ordinal_position",
+                    (model_id,mapping["id"])).fetchall()
+                if len(inputs)!=1 or inputs[0]["ordinal_position"]!=1:
+                    raise StoreError("Incomplete direct inheritance lineage")
+                source = SQLiteMetadataRepository._inheritance_field(conn,model_id,inputs[0]["source_field_id"])
+                if (source["revision"]!=inputs[0]["source_revision"]
+                        or not source["data_type"] or not source["data_type"].strip()
+                        or source["data_type"]!=field["data_type"] or source["nullable"]!=field["nullable"]):
+                    break
+                path.append({"mapping_id":mapping["id"],"mapping_revision":mapping["revision"],
+                             "target_field_id":fid,"target_revision":field["revision"],
+                             "source_field_id":source["id"],"source_revision":source["revision"],
+                             "target_object_revision":field["object_revision"],
+                             "source_object_revision":source["object_revision"]})
+                field = source
+        return matches
+
+    @staticmethod
+    def _inherited_relationship_candidate(conn, model_id, upstream_layer, relationship_id,
+                                          owner_namespace_id, left_object_id, right_object_id):
+        model_id, relationship_id = canonical_uuid(model_id), canonical_uuid(relationship_id)
+        owner_namespace_id = canonical_uuid(owner_namespace_id)
+        left_object_id, right_object_id = canonical_uuid(left_object_id), canonical_uuid(right_object_id)
+        upstream_layer = directory_layer(upstream_layer)
+        owner = SQLiteMetadataRepository._relationship_scope(conn,model_id,"warehouse",owner_namespace_id)
+        targets = [SQLiteMetadataRepository._inheritance_object(conn,model_id,oid,"warehouse",owner["instance_id"])
+                   for oid in (left_object_id,right_object_id)]
+        if left_object_id==right_object_id or owner_namespace_id not in {t["namespace_id"] for t in targets}:
+            raise StoreError("Distinct warehouse endpoints and an endpoint owner are required")
+        upstream = SQLiteMetadataRepository._relationship_record(conn,model_id,relationship_id,upstream_layer)
+        if upstream is None:
+            raise StoreError("Upstream relationship unavailable in selected model and layer")
+        upstream_owner = SQLiteMetadataRepository._relationship_scope(
+            conn,model_id,upstream_layer,upstream["owner_namespace_id"])
+        originals = [SQLiteMetadataRepository._inheritance_object(
+            conn,model_id,upstream[side+"_object_id"],upstream_layer,upstream_owner["instance_id"])
+                     for side in ("left","right")]
+        if upstream_owner["id"] not in {o["namespace_id"] for o in originals}:
+            raise StoreError("Invalid upstream relationship owner")
+        local_ids = [row["id"] for row in conn.execute(
+            """SELECT r.id FROM v3_relationship r JOIN v3_namespace n
+               ON n.model_id=r.model_id AND n.id=r.owner_namespace_id
+               WHERE r.model_id=? AND n.layer='warehouse' AND n.instance_id=? AND n.assignment='assigned'
+               AND ((r.left_object_id=? AND r.right_object_id=?) OR (r.left_object_id=? AND r.right_object_id=?))
+               ORDER BY r.id LIMIT 1001""",
+            (model_id,owner["instance_id"],left_object_id,right_object_id,right_object_id,left_object_id))]
+        if len(local_ids)>1000:
+            raise StoreError("Local relationship conflict inspection limit exceeded")
+        issues, groups, selected = [], [], {}
+        if upstream["review_state"]!="reviewed" or upstream["review_required"]:
+            issues.append({"reason":"upstream_review_required"})
+        if not issues:
+            budget = [0]
+            for side,target in zip(("left","right"),targets):
+                required = {p[side+"_field_id"] for group in upstream["groups"] for p in group}
+                matches = SQLiteMetadataRepository._inheritance_paths(conn,model_id,target["id"],required,budget)
+                for fid in sorted(required):
+                    paths = matches[fid]
+                    if len(paths)!=1:
+                        issues.append({"side":side,"upstream_field_id":fid,
+                                       "reason":"missing_or_incompatible_mapping" if not paths else "ambiguous_mapping",
+                                       "candidate_target_field_ids":[p["target"]["id"] for p in paths]})
+                    else:
+                        selected[(side,fid)] = paths[0]
+            # Never return a partial predicate set, even if only one OR arm fails.
+            if not issues:
+                for group in upstream["groups"]:
+                    predicates = []
+                    for p in group:
+                        left = selected[("left",p["left_field_id"])]
+                        right = selected[("right",p["right_field_id"])]
+                        predicates.append({"left_field_id":left["target"]["id"],
+                                           "left_field_revision":left["target"]["revision"],
+                                           "right_field_id":right["target"]["id"],
+                                           "right_field_revision":right["target"]["revision"],
+                                           "operator":p["operator"],"left_lineage":left,"right_lineage":right})
+                    groups.append(predicates)
+        result = {"model_id":model_id,"owner":owner,"upstream_layer":upstream_layer,"upstream":upstream,
+                  "left":targets[0],"right":targets[1],"group_semantics":"OR_of_AND","groups":groups,
+                  "status":"blocked" if issues else "candidate","issues":issues,
+                  "local_relationship_ids":local_ids,"effective":False,
+                  "review_state":"candidate","provenance":"inherited",
+                  "upstream_cardinality":upstream["cardinality"],"cardinality":"unknown"}
+        return {**result,"candidate_digest":SQLiteMetadataRepository._dictionary_edit_digest(result)}
+
+    def inherited_relationship_candidate(self, model_id, upstream_layer, relationship_id,
+                                          owner_namespace_id, left_object_id, right_object_id):
+        """Inspect one explicit upstream relation and ordered warehouse object pair.
+
+        A candidate is never an effective join, persisted record or SQL proof.
+        """
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            return self._inherited_relationship_candidate(conn,model_id,upstream_layer,relationship_id,
+                                                          owner_namespace_id,left_object_id,right_object_id)

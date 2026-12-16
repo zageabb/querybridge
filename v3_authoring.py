@@ -159,3 +159,12 @@ class RelationshipAuthoring(DictionaryAuthoring):
     def detail(self, *, actor, model_id, layer, relationship_id):
         self._check(actor,model_id,layer,"read")
         return self._repository.get_relationship(model_id,layer,relationship_id)
+
+    def inherited_candidate(self, *, actor, model_id, upstream_layer, relationship_id,
+                            owner_namespace_id, left_object_id, right_object_id):
+        # Traversal can pass through either layer. Both model grants must be
+        # current even when the selected upstream relationship is warehouse.
+        self._check(actor,model_id,"source","read")
+        self._check(actor,model_id,"warehouse","read")
+        return self._repository.inherited_relationship_candidate(
+            model_id,upstream_layer,relationship_id,owner_namespace_id,left_object_id,right_object_id)
