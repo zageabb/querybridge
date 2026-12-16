@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -222,10 +222,42 @@ DDL7 = (
     "CREATE INDEX v3_predicate_right ON v3_predicate(model_id,right_field_id,relationship_id)",
 )
 SCHEMA_CHECKSUM_7 = hashlib.sha256("\n".join(DDL7).encode()).hexdigest()
+# Decisions reference, rather than copy or alter, the original relationship.
+DDL8 = (
+    """CREATE TABLE v3_relationship_policy (
+        id TEXT PRIMARY KEY NOT NULL, model_id TEXT NOT NULL, owner_namespace_id TEXT NOT NULL,
+        upstream_relationship_id TEXT NOT NULL, upstream_layer TEXT NOT NULL CHECK(upstream_layer IN ('source','warehouse')),
+        left_object_id TEXT NOT NULL, right_object_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('inherit','override','exclude')),
+        replacement_relationship_id TEXT, evidence TEXT NOT NULL CHECK(length(trim(evidence))>0),
+        candidate_digest TEXT NOT NULL CHECK(length(candidate_digest)=64),
+        basis_digest TEXT NOT NULL CHECK(length(basis_digest)=64),
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        CHECK(left_object_id<>right_object_id),
+        CHECK((decision='override' AND replacement_relationship_id IS NOT NULL)
+              OR (decision<>'override' AND replacement_relationship_id IS NULL)),
+        UNIQUE(model_id,id), UNIQUE(model_id,owner_namespace_id,upstream_relationship_id,left_object_id,right_object_id),
+        FOREIGN KEY(model_id,owner_namespace_id) REFERENCES v3_namespace(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,upstream_relationship_id) REFERENCES v3_relationship(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,replacement_relationship_id) REFERENCES v3_relationship(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,left_object_id) REFERENCES v3_object(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,right_object_id) REFERENCES v3_object(model_id,id) ON DELETE RESTRICT
+    )""",
+    # One selected relationship per unordered pair in a namespace context.
+    # Exclusions of other upstream candidates do not reserve the active slot.
+    """CREATE UNIQUE INDEX v3_relationship_policy_active_pair ON v3_relationship_policy(
+        model_id,owner_namespace_id,min(left_object_id,right_object_id),max(left_object_id,right_object_id))
+        WHERE decision IN ('inherit','override')""",
+    "CREATE INDEX v3_relationship_policy_owner ON v3_relationship_policy(model_id,owner_namespace_id,id)",
+    "CREATE INDEX v3_relationship_policy_upstream ON v3_relationship_policy(model_id,upstream_relationship_id,id)",
+    "CREATE INDEX v3_relationship_policy_replacement ON v3_relationship_policy(model_id,replacement_relationship_id,id)",
+)
+SCHEMA_CHECKSUM_8 = hashlib.sha256("\n".join(DDL8).encode()).hexdigest()
 MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2),
               (3, DDL3, SCHEMA_CHECKSUM_3), (4, DDL4, SCHEMA_CHECKSUM_4),
               (5, DDL5, SCHEMA_CHECKSUM_5), (6, DDL6, SCHEMA_CHECKSUM_6),
-              (7, DDL7, SCHEMA_CHECKSUM_7))
+              (7, DDL7, SCHEMA_CHECKSUM_7), (8, DDL8, SCHEMA_CHECKSUM_8))
 
 
 class StoreError(RuntimeError):
@@ -491,6 +523,19 @@ class MetadataRepository(Protocol):
     def inherited_relationship_candidate(self, model_id: str, upstream_layer: str,
                                          relationship_id: str, owner_namespace_id: str,
                                          left_object_id: str, right_object_id: str) -> dict: ...
+    def preview_relationship_policy(self, model_id: str, upstream_layer: str, relationship_id: str,
+                                    owner_namespace_id: str, left_object_id: str, right_object_id: str,
+                                    *, decision: str, replacement_relationship_id: str | None,
+                                    evidence: str, expected_revision: int | None) -> dict: ...
+    def commit_relationship_policy(self, model_id: str, upstream_layer: str, relationship_id: str,
+                                   owner_namespace_id: str, left_object_id: str, right_object_id: str,
+                                   *, decision: str, replacement_relationship_id: str | None,
+                                   evidence: str, expected_revision: int | None,
+                                   preview_digest: str, actor: str) -> dict: ...
+    def resolve_relationship_policy(self, model_id: str, upstream_layer: str, relationship_id: str,
+                                    owner_namespace_id: str, left_object_id: str, right_object_id: str) -> dict: ...
+    def list_relationship_policies(self, model_id: str, owner_namespace_id: str,
+                                   *, after_id: str | None = None, limit: int = 50) -> list[dict]: ...
 
 
 class SQLiteMetadataRepository:
@@ -579,6 +624,12 @@ class SQLiteMetadataRepository:
     def upgrade_from_v6(cls, path, *, confirm_disposable_copy=False):
         """Explicit upgrade of a protected V3 revision-6 copy to current."""
         return cls._upgrade(path, from_version=6,
+                            confirm_disposable_copy=confirm_disposable_copy)
+
+    @classmethod
+    def upgrade_from_v7(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-7 copy to current."""
+        return cls._upgrade(path, from_version=7,
                             confirm_disposable_copy=confirm_disposable_copy)
 
     @classmethod
@@ -815,7 +866,7 @@ class SQLiteMetadataRepository:
                     reused += 1
                     continue
                 # A reservation cannot claim an existing object from another process.
-                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object", "v3_field", "v3_lineage", "v3_relationship"):
+                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object", "v3_field", "v3_lineage", "v3_relationship", "v3_relationship_policy"):
                     if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                     (target_id,)).fetchone():
                         raise StoreError("Proposed identity already materialized")
@@ -1346,7 +1397,7 @@ class SQLiteMetadataRepository:
                             (identifier,)).fetchone():
                 raise StoreError("Generated identity collides with a reservation")
             for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace",
-                          "v3_object", "v3_field", "v3_lineage", "v3_relationship"):
+                          "v3_object", "v3_field", "v3_lineage", "v3_relationship", "v3_relationship_policy"):
                 if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                 (identifier,)).fetchone():
                     raise StoreError("Generated identity already exists")
@@ -1804,7 +1855,7 @@ class SQLiteMetadataRepository:
             if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",(identifier,)).fetchone():
                 raise StoreError("Generated identity collides with reservation")
             for table in ("v3_model","v3_system","v3_instance","v3_namespace","v3_object",
-                          "v3_field","v3_lineage","v3_relationship"):
+                          "v3_field","v3_lineage","v3_relationship","v3_relationship_policy"):
                 if conn.execute("SELECT 1 FROM "+table+" WHERE id=?",(identifier,)).fetchone():
                     raise StoreError("Generated identity collision")
             record = {"id":identifier,"model_id":model_id,"owner_namespace_id":owner_namespace_id,
@@ -2049,3 +2100,208 @@ class SQLiteMetadataRepository:
             conn.execute("BEGIN")
             return self._inherited_relationship_candidate(conn,model_id,upstream_layer,relationship_id,
                                                           owner_namespace_id,left_object_id,right_object_id)
+
+    @staticmethod
+    def _relationship_policy_row(conn, candidate):
+        row = conn.execute(
+            """SELECT * FROM v3_relationship_policy WHERE model_id=? AND owner_namespace_id=?
+               AND upstream_relationship_id=? AND left_object_id=? AND right_object_id=?""",
+            (candidate["model_id"],candidate["owner"]["id"],candidate["upstream"]["id"],
+             candidate["left"]["id"],candidate["right"]["id"])).fetchone()
+        if row is None:
+            return None
+        if row["upstream_layer"]!=candidate["upstream_layer"]:
+            raise StoreError("Stored policy upstream layer mismatch")
+        return dict(row)
+
+    @staticmethod
+    def _competing_relationship_policies(conn, candidate, current):
+        a,b = sorted((candidate["left"]["id"],candidate["right"]["id"]))
+        return [dict(row) for row in conn.execute(
+            """SELECT id,revision,decision,upstream_relationship_id,left_object_id,right_object_id
+               FROM v3_relationship_policy WHERE model_id=? AND owner_namespace_id=?
+                 AND min(left_object_id,right_object_id)=? AND max(left_object_id,right_object_id)=?
+                 AND decision IN ('inherit','override') AND id<>? ORDER BY id""",
+            (candidate["model_id"],candidate["owner"]["id"],a,b,current["id"] if current else ""))]
+
+    @staticmethod
+    def _relationship_policy_basis(conn, candidate, decision, replacement_relationship_id):
+        """Re-evaluate only the exact reviewed candidate/replacement; never choose a join."""
+        if decision not in ("inherit","override","exclude"):
+            raise ValueError("Explicit inherit, override or exclude decision required")
+        if decision=="override":
+            replacement_relationship_id = canonical_uuid(replacement_relationship_id)
+        elif replacement_relationship_id is not None:
+            raise ValueError("Only override accepts a replacement relationship")
+        issues, replacement, effective = [], None, None
+        if decision=="inherit":
+            if candidate["status"]!="candidate":
+                issues.append("incomplete_inherited_candidate")
+            if candidate["local_relationship_ids"]:
+                issues.append("local_relationship_conflict")
+            if not issues:
+                fields = ("left_field_id","right_field_id","left_field_revision","right_field_revision","operator")
+                effective = {"kind":"inherited","relationship_id":candidate["upstream"]["id"],
+                             "cardinality":"unknown","groups":[[{k:p[k] for k in fields}
+                                                                    for p in g] for g in candidate["groups"]]}
+        elif decision=="override":
+            if (replacement_relationship_id not in candidate["local_relationship_ids"]
+                    or replacement_relationship_id==candidate["upstream"]["id"]):
+                issues.append("replacement_outside_local_pair")
+            else:
+                replacement = SQLiteMetadataRepository._relationship_record(
+                    conn,candidate["model_id"],replacement_relationship_id,"warehouse")
+                if replacement is None or replacement["review_state"]!="reviewed" or replacement["review_required"]:
+                    issues.append("replacement_review_required")
+                else:
+                    # Explicitly normalize direction, including non-equality
+                    # comparisons and asymmetric cardinality, to the candidate.
+                    reverse = replacement["left_object_id"]!=candidate["left"]["id"]
+                    expected = (candidate["right"]["id"],candidate["left"]["id"]) if reverse else (
+                                candidate["left"]["id"],candidate["right"]["id"])
+                    if (replacement["left_object_id"],replacement["right_object_id"])!=expected:
+                        raise StoreError("Replacement endpoint mismatch")
+                    if replacement["owner_namespace_id"] not in (candidate["left"]["namespace_id"],candidate["right"]["namespace_id"]):
+                        raise StoreError("Invalid replacement relationship owner")
+                    operators = {"=":"=","<>":"<>","<":">","<=":">=",">":"<",">=":"<="}
+                    groups = []
+                    for group in replacement["groups"]:
+                        predicates = []
+                        for p in group:
+                            left,right = ("right","left") if reverse else ("left","right")
+                            predicates.append({"left_field_id":p[left+"_field_id"],"right_field_id":p[right+"_field_id"],
+                                               "left_field_revision":p[left+"_field_revision"],
+                                               "right_field_revision":p[right+"_field_revision"],
+                                               "operator":operators[p["operator"]] if reverse else p["operator"]})
+                        groups.append(predicates)
+                    cardinality = replacement["cardinality"]
+                    if reverse:
+                        cardinality = {"many_to_one":"one_to_many","one_to_many":"many_to_one"}.get(cardinality,cardinality)
+                    effective = {"kind":"override","relationship_id":replacement_relationship_id,
+                                 "cardinality":cardinality,"groups":groups}
+        if effective is not None:
+            effective.update(left_object_id=candidate["left"]["id"],right_object_id=candidate["right"]["id"],
+                             group_semantics="OR_of_AND")
+        basis = {"version":1,"candidate_digest":candidate["candidate_digest"],"decision":decision,
+                 "replacement_relationship_id":replacement_relationship_id,"replacement":replacement}
+        return {"basis_digest":SQLiteMetadataRepository._dictionary_edit_digest(basis),
+                "replacement":replacement,"issues":issues,"effective_join":effective}
+
+    @staticmethod
+    def _relationship_policy_plan(conn, model_id, upstream_layer, relationship_id,
+                                  owner_namespace_id, left_object_id, right_object_id, *,
+                                  decision, replacement_relationship_id, evidence, expected_revision):
+        if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>65536 or "\x00" in evidence:
+            raise ValueError("Explicit policy review evidence required")
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision<0):
+            raise ValueError("Expected nonnegative policy revision or null for creation")
+        candidate = SQLiteMetadataRepository._inherited_relationship_candidate(
+            conn,model_id,upstream_layer,relationship_id,owner_namespace_id,left_object_id,right_object_id)
+        current = SQLiteMetadataRepository._relationship_policy_row(conn,candidate)
+        if (current["revision"] if current else None)!=expected_revision:
+            raise StaleRevision("Policy revision changed or creation was already committed")
+        basis = SQLiteMetadataRepository._relationship_policy_basis(conn,candidate,decision,replacement_relationship_id)
+        competing = SQLiteMetadataRepository._competing_relationship_policies(conn,candidate,current)
+        if basis["issues"]:
+            raise StoreError("Policy cannot be selected: "+", ".join(basis["issues"]))
+        if decision!="exclude" and competing:
+            raise StoreError("Conflicting selected policy for this namespace and warehouse pair; exclude it first")
+        proposed_join = basis.pop("effective_join")
+        return {"version":1,"candidate":candidate,"decision":decision,"evidence":evidence,
+                "replacement_relationship_id":replacement_relationship_id,"current":current,
+                "competing_policies":competing,"proposed_join":proposed_join,"effective":False,**basis}
+
+    def preview_relationship_policy(self, model_id, upstream_layer, relationship_id,
+                                    owner_namespace_id, left_object_id, right_object_id, *,
+                                    decision, replacement_relationship_id, evidence, expected_revision):
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._relationship_policy_plan(conn,model_id,upstream_layer,relationship_id,
+                owner_namespace_id,left_object_id,right_object_id,decision=decision,
+                replacement_relationship_id=replacement_relationship_id,evidence=evidence,expected_revision=expected_revision)
+            return {"plan":plan,"preview_digest":self._dictionary_edit_digest(plan)}
+
+    def commit_relationship_policy(self, model_id, upstream_layer, relationship_id,
+                                   owner_namespace_id, left_object_id, right_object_id, *,
+                                   decision, replacement_relationship_id, evidence, expected_revision,
+                                   preview_digest, actor):
+        key(actor)
+        if not isinstance(preview_digest,str) or len(preview_digest)!=64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._relationship_policy_plan(conn,model_id,upstream_layer,relationship_id,
+                owner_namespace_id,left_object_id,right_object_id,decision=decision,
+                replacement_relationship_id=replacement_relationship_id,evidence=evidence,expected_revision=expected_revision)
+            if self._dictionary_edit_digest(plan)!=preview_digest:
+                raise StaleRevision("Policy differs from reviewed preview")
+            current = plan["current"]
+            now = timestamp()
+            fields = {"decision":decision,"replacement_relationship_id":replacement_relationship_id,"evidence":evidence,
+                      "candidate_digest":plan["candidate"]["candidate_digest"],"basis_digest":plan["basis_digest"],
+                      "updated_at":now}
+            if current is None:
+                identifier = str(uuid4())
+                if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",(identifier,)).fetchone():
+                    raise StoreError("Generated identity collides with reservation")
+                for table in ("v3_model","v3_system","v3_instance","v3_namespace","v3_object","v3_field",
+                              "v3_lineage","v3_relationship","v3_relationship_policy"):
+                    if conn.execute("SELECT 1 FROM "+table+" WHERE id=?",(identifier,)).fetchone():
+                        raise StoreError("Generated identity collision")
+                record = {"id":identifier,"model_id":model_id,"owner_namespace_id":owner_namespace_id,
+                          "upstream_relationship_id":relationship_id,"upstream_layer":upstream_layer,
+                          "left_object_id":left_object_id,"right_object_id":right_object_id,
+                          **fields,"revision":0,"created_at":now}
+                conn.execute("""INSERT INTO v3_relationship_policy
+                    (id,model_id,owner_namespace_id,upstream_relationship_id,upstream_layer,left_object_id,right_object_id,
+                     decision,replacement_relationship_id,evidence,candidate_digest,basis_digest,updated_at,revision,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",tuple(record.values()))
+            else:
+                identifier = current["id"]
+                record = {**current,**fields,"revision":current["revision"]+1}
+                changed = conn.execute("""UPDATE v3_relationship_policy SET decision=?,replacement_relationship_id=?,
+                    evidence=?,candidate_digest=?,basis_digest=?,updated_at=?,revision=? WHERE model_id=? AND id=? AND revision=?""",
+                    (*fields.values(),record["revision"],model_id,identifier,expected_revision)).rowcount
+                if changed!=1:
+                    raise StaleRevision("Policy revision changed")
+            self._audit(conn,model_id,"relationship_policy",identifier,"create" if current is None else "update",actor,current,
+                        {"policy":record,"reviewed_plan":plan})
+            return record
+
+    def resolve_relationship_policy(self, model_id, upstream_layer, relationship_id,
+                                    owner_namespace_id, left_object_id, right_object_id):
+        """Current metadata decision only: never fall back to unselected or stale joins."""
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            candidate = self._inherited_relationship_candidate(conn,model_id,upstream_layer,relationship_id,
+                owner_namespace_id,left_object_id,right_object_id)
+            policy = self._relationship_policy_row(conn,candidate)
+            competing = self._competing_relationship_policies(conn,candidate,policy)
+            result = {"candidate":candidate,"policy":policy,"competing_policies":competing,
+                      "status":"no_policy","effective":False,"effective_join":None,"issues":[]}
+            if policy is None:
+                return result
+            basis = self._relationship_policy_basis(conn,candidate,policy["decision"],policy["replacement_relationship_id"])
+            if (policy["candidate_digest"]!=candidate["candidate_digest"] or policy["basis_digest"]!=basis["basis_digest"]):
+                result["issues"].append("reviewed_basis_changed")
+            result["issues"].extend(basis["issues"])
+            if policy["decision"]!="exclude" and competing:
+                result["issues"].append("competing_selected_policy")
+            if result["issues"]:
+                result["status"]="review_required"
+            elif policy["decision"]=="exclude":
+                result["status"]="excluded"
+            elif basis["effective_join"] is not None:
+                result.update(status="effective",effective=True,effective_join=basis["effective_join"])
+            else:
+                raise StoreError("Incomplete effective relationship decision")
+            return result
+
+    def list_relationship_policies(self, model_id, owner_namespace_id, *, after_id=None, limit=50):
+        """Page stored decisions; use resolve for current effectiveness."""
+        cursor = directory_page(limit,after_id)
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            self._relationship_scope(conn,model_id,"warehouse",owner_namespace_id)
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM v3_relationship_policy WHERE model_id=? AND owner_namespace_id=? AND id>? ORDER BY id LIMIT ?",
+                (model_id,owner_namespace_id,cursor,limit))]

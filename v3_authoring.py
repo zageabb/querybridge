@@ -168,3 +168,36 @@ class RelationshipAuthoring(DictionaryAuthoring):
         self._check(actor,model_id,"warehouse","read")
         return self._repository.inherited_relationship_candidate(
             model_id,upstream_layer,relationship_id,owner_namespace_id,left_object_id,right_object_id)
+
+    def _policy_access(self, actor, model_id, *, write):
+        self._check(actor,model_id,"source","read")
+        self._check(actor,model_id,"warehouse","read")
+        if write:
+            self._check(actor,model_id,"warehouse","write")
+
+    def preview_policy(self, *, actor, model_id, upstream_layer, relationship_id,
+                       owner_namespace_id, left_object_id, right_object_id, decision,
+                       replacement_relationship_id, evidence, expected_revision):
+        self._policy_access(actor,model_id,write=True)
+        return self._repository.preview_relationship_policy(model_id,upstream_layer,relationship_id,
+            owner_namespace_id,left_object_id,right_object_id,decision=decision,
+            replacement_relationship_id=replacement_relationship_id,evidence=evidence,expected_revision=expected_revision)
+
+    def commit_policy(self, *, actor, model_id, upstream_layer, relationship_id,
+                      owner_namespace_id, left_object_id, right_object_id, decision,
+                      replacement_relationship_id, evidence, expected_revision, preview_digest):
+        self._policy_access(actor,model_id,write=True)
+        return self._repository.commit_relationship_policy(model_id,upstream_layer,relationship_id,
+            owner_namespace_id,left_object_id,right_object_id,decision=decision,
+            replacement_relationship_id=replacement_relationship_id,evidence=evidence,expected_revision=expected_revision,
+            preview_digest=preview_digest,actor=actor)
+
+    def resolve_policy(self, *, actor, model_id, upstream_layer, relationship_id,
+                       owner_namespace_id, left_object_id, right_object_id):
+        self._policy_access(actor,model_id,write=False)
+        return self._repository.resolve_relationship_policy(model_id,upstream_layer,relationship_id,
+            owner_namespace_id,left_object_id,right_object_id)
+
+    def list_policies(self, *, actor, model_id, owner_namespace_id, after_id=None, limit=50):
+        self._policy_access(actor,model_id,write=False)
+        return self._repository.list_relationship_policies(model_id,owner_namespace_id,after_id=after_id,limit=limit)
