@@ -57,7 +57,7 @@ Reuse common shell, screen header, filters, data rows, side inspector, empty/err
 | QB-15 | Field Mapping Studio | `/design/mappings` | V3-004 / V3-008 | PLANNED — Figma pending |
 | QB-16 | Application Designer | `/design/applications` | V3-006 | PLANNED — Figma pending |
 | QB-17 | Application Database | `/design/application-database` | V3-007 | PLANNED — Figma pending |
-| QB-18 | Relationship Designer | `/design/relationships` | V3-005 / V3-006 | PLANNED — Figma pending |
+| QB-18 | Relationship Designer | `/design/relationships` | V3-005 / V3-006 | IN PROGRESS — protected API; Figma pending |
 | QB-19 | Interface Designer | `/design/interfaces` | V3-008 | PLANNED — Figma pending |
 
 Separate authoring from exploration; QB-13–19 each has a draft spec in `docs/screens/`. Existing QB-01–12 remain valid. QB-13 and QB-14 desktop/mobile draft frames now exist. QB-13 isolated browser implementation has passed synthetic acceptance; QB-14 implementation and other V3 drafts remain pending. Complete design gate and manual updates in relevant feature PR.
