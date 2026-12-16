@@ -9,7 +9,7 @@ from v3_authoring import AuthoringDenied, RelationshipAuthoring
 from v3_metadata import SQLiteMetadataRepository, StoreError
 
 
-class RelationshipInheritanceTests(unittest.TestCase):
+class RelationshipInheritanceFixture(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -80,6 +80,8 @@ class RelationshipInheritanceTests(unittest.TestCase):
             return {t:conn.execute("SELECT count(*) FROM "+t).fetchone()[0]
                     for t in ("v3_relationship","v3_predicate","v3_lineage","v3_audit")}
 
+
+class RelationshipInheritanceTests(RelationshipInheritanceFixture):
     def test_complete_grouped_candidate_is_read_only_and_renamed_fields_are_mapped(self):
         (left,lf),(right,rf)=self.pair()
         before=self.counts()
