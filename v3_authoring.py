@@ -136,3 +136,26 @@ class WarehouseProjection(DictionaryAuthoring):
         return self._repository.commit_multi_projection(
             model_id, namespace_id, technical_key, kind, upstream_objects, mappings,
             preview_digest=preview_digest, actor=actor)
+
+
+class RelationshipAuthoring(DictionaryAuthoring):
+    """Trusted model/layer authorization; independent of field lineage."""
+
+    def preview(self, *, actor, model_id, layer, owner_namespace_id, definition):
+        self._check(actor,model_id,layer,"read")
+        self._check(actor,model_id,layer,"write")
+        return self._repository.preview_relationship(model_id,layer,owner_namespace_id,definition)
+
+    def commit(self, *, actor, model_id, layer, owner_namespace_id, definition, preview_digest):
+        self._check(actor,model_id,layer,"read")
+        self._check(actor,model_id,layer,"write")
+        return self._repository.commit_relationship(model_id,layer,owner_namespace_id,definition,
+                                                    preview_digest=preview_digest,actor=actor)
+
+    def list(self, *, actor, model_id, layer, owner_namespace_id, after_id=None, limit=50):
+        self._check(actor,model_id,layer,"read")
+        return self._repository.list_relationships(model_id,layer,owner_namespace_id,after_id=after_id,limit=limit)
+
+    def detail(self, *, actor, model_id, layer, relationship_id):
+        self._check(actor,model_id,layer,"read")
+        return self._repository.get_relationship(model_id,layer,relationship_id)

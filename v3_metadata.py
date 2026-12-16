@@ -16,7 +16,7 @@ from typing import Protocol
 from uuid import UUID, uuid4, uuid5
 
 APPLICATION_ID = 0x51425633  # QBV3, distinct from legacy SQLite files
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 LAYERS = ("source", "warehouse", "consumption", "native", "interface")
 DDL = (
     """CREATE TABLE v3_schema_migration (
@@ -175,9 +175,57 @@ DDL6 = (
        BEGIN SELECT RAISE(ABORT,'Direct lineage permits one input'); END""",
 )
 SCHEMA_CHECKSUM_6 = hashlib.sha256("\n".join(DDL6).encode()).hexdigest()
+# Relationship ownership and predicates are deliberately separate from lineage.
+DDL7 = (
+    """CREATE TABLE v3_relationship (
+        id TEXT PRIMARY KEY NOT NULL, model_id TEXT NOT NULL,
+        owner_namespace_id TEXT NOT NULL, technical_key TEXT NOT NULL,
+        left_object_id TEXT NOT NULL, right_object_id TEXT NOT NULL,
+        left_object_revision INTEGER NOT NULL CHECK(left_object_revision>=0),
+        right_object_revision INTEGER NOT NULL CHECK(right_object_revision>=0),
+        cardinality TEXT NOT NULL CHECK(cardinality IN ('unknown','one_to_one','one_to_many','many_to_one','many_to_many')),
+        review_state TEXT NOT NULL CHECK(review_state IN ('candidate','reviewed')),
+        evidence TEXT NOT NULL, provenance TEXT NOT NULL CHECK(provenance='manual'),
+        semantic_key TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        created_at TEXT NOT NULL, CHECK(left_object_id<>right_object_id),
+        CHECK(review_state<>'reviewed' OR length(trim(evidence))>0),
+        UNIQUE(model_id,id), UNIQUE(model_id,owner_namespace_id,technical_key),
+        UNIQUE(model_id,owner_namespace_id,semantic_key),
+        FOREIGN KEY(model_id,owner_namespace_id) REFERENCES v3_namespace(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,left_object_id) REFERENCES v3_object(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,right_object_id) REFERENCES v3_object(model_id,id) ON DELETE RESTRICT
+    )""",
+    """CREATE TABLE v3_predicate_group (
+        model_id TEXT NOT NULL, relationship_id TEXT NOT NULL,
+        group_position INTEGER NOT NULL CHECK(group_position>=1),
+        PRIMARY KEY(model_id,relationship_id,group_position),
+        FOREIGN KEY(model_id,relationship_id) REFERENCES v3_relationship(model_id,id) ON DELETE RESTRICT
+    )""",
+    """CREATE TABLE v3_predicate (
+        model_id TEXT NOT NULL, relationship_id TEXT NOT NULL,
+        group_position INTEGER NOT NULL, predicate_position INTEGER NOT NULL CHECK(predicate_position>=1),
+        left_field_id TEXT NOT NULL, right_field_id TEXT NOT NULL,
+        left_field_revision INTEGER NOT NULL CHECK(left_field_revision>=0),
+        right_field_revision INTEGER NOT NULL CHECK(right_field_revision>=0),
+        operator TEXT NOT NULL CHECK(operator IN ('=','<>','<','<=','>','>=')),
+        PRIMARY KEY(model_id,relationship_id,group_position,predicate_position),
+        UNIQUE(model_id,relationship_id,group_position,left_field_id,right_field_id,operator),
+        FOREIGN KEY(model_id,relationship_id,group_position)
+            REFERENCES v3_predicate_group(model_id,relationship_id,group_position) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,left_field_id) REFERENCES v3_field(model_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(model_id,right_field_id) REFERENCES v3_field(model_id,id) ON DELETE RESTRICT
+    )""",
+    "CREATE INDEX v3_relationship_owner ON v3_relationship(model_id,owner_namespace_id,id)",
+    "CREATE INDEX v3_relationship_left ON v3_relationship(model_id,left_object_id,id)",
+    "CREATE INDEX v3_relationship_right ON v3_relationship(model_id,right_object_id,id)",
+    "CREATE INDEX v3_predicate_left ON v3_predicate(model_id,left_field_id,relationship_id)",
+    "CREATE INDEX v3_predicate_right ON v3_predicate(model_id,right_field_id,relationship_id)",
+)
+SCHEMA_CHECKSUM_7 = hashlib.sha256("\n".join(DDL7).encode()).hexdigest()
 MIGRATIONS = ((1, DDL, SCHEMA_CHECKSUM), (2, DDL2, SCHEMA_CHECKSUM_2),
               (3, DDL3, SCHEMA_CHECKSUM_3), (4, DDL4, SCHEMA_CHECKSUM_4),
-              (5, DDL5, SCHEMA_CHECKSUM_5), (6, DDL6, SCHEMA_CHECKSUM_6))
+              (5, DDL5, SCHEMA_CHECKSUM_5), (6, DDL6, SCHEMA_CHECKSUM_6),
+              (7, DDL7, SCHEMA_CHECKSUM_7))
 
 
 class StoreError(RuntimeError):
@@ -433,6 +481,15 @@ class MetadataRepository(Protocol):
                                 *, preview_digest: str, actor: str) -> dict: ...
 
 
+    def preview_relationship(self, model_id: str, layer: str, owner_namespace_id: str,
+                             definition: dict) -> dict: ...
+    def commit_relationship(self, model_id: str, layer: str, owner_namespace_id: str,
+                            definition: dict, *, preview_digest: str, actor: str) -> dict: ...
+    def list_relationships(self, model_id: str, layer: str, owner_namespace_id: str,
+                           *, after_id: str | None = None, limit: int = 50) -> list[dict]: ...
+    def get_relationship(self, model_id: str, layer: str, relationship_id: str) -> dict | None: ...
+
+
 class SQLiteMetadataRepository:
     def __init__(self, path):
         self.path = Path(path).absolute()
@@ -513,6 +570,12 @@ class SQLiteMetadataRepository:
     def upgrade_from_v5(cls, path, *, confirm_disposable_copy=False):
         """Explicit upgrade of a protected V3 revision-5 copy to current."""
         return cls._upgrade(path, from_version=5,
+                            confirm_disposable_copy=confirm_disposable_copy)
+
+    @classmethod
+    def upgrade_from_v6(cls, path, *, confirm_disposable_copy=False):
+        """Explicit upgrade of a protected V3 revision-6 copy to current."""
+        return cls._upgrade(path, from_version=6,
                             confirm_disposable_copy=confirm_disposable_copy)
 
     @classmethod
@@ -749,7 +812,7 @@ class SQLiteMetadataRepository:
                     reused += 1
                     continue
                 # A reservation cannot claim an existing object from another process.
-                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object", "v3_field", "v3_lineage"):
+                for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace", "v3_object", "v3_field", "v3_lineage", "v3_relationship"):
                     if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                     (target_id,)).fetchone():
                         raise StoreError("Proposed identity already materialized")
@@ -1280,7 +1343,7 @@ class SQLiteMetadataRepository:
                             (identifier,)).fetchone():
                 raise StoreError("Generated identity collides with a reservation")
             for table in ("v3_model", "v3_system", "v3_instance", "v3_namespace",
-                          "v3_object", "v3_field", "v3_lineage"):
+                          "v3_object", "v3_field", "v3_lineage", "v3_relationship"):
                 if conn.execute("SELECT 1 FROM " + table + " WHERE id=?",
                                 (identifier,)).fetchone():
                     raise StoreError("Generated identity already exists")
@@ -1615,3 +1678,210 @@ class SQLiteMetadataRepository:
             if self._dictionary_edit_digest(plan) != preview_digest:
                 raise StaleRevision("Projection differs from reviewed plan")
             return self._persist_projection(conn, plan, actor)
+
+
+    @staticmethod
+    def _relationship_scope(conn, model_id, layer, owner_namespace_id):
+        model_id, layer, owner_namespace_id = (
+            canonical_uuid(model_id), directory_layer(layer), canonical_uuid(owner_namespace_id))
+        owner = conn.execute(
+            """SELECT * FROM v3_namespace WHERE model_id=? AND id=? AND layer=?
+               AND assignment='assigned'""", (model_id, owner_namespace_id, layer)).fetchone()
+        if owner is None:
+            raise StoreError("Assigned relationship owner namespace required")
+        return dict(owner)
+
+    @staticmethod
+    def _relationship_plan(conn, model_id, layer, owner_namespace_id, definition):
+        owner = SQLiteMetadataRepository._relationship_scope(conn, model_id, layer, owner_namespace_id)
+        required = {"technical_key","left_object_id","right_object_id","left_object_revision",
+                    "right_object_revision","cardinality","review_state","evidence","groups"}
+        if not isinstance(definition, dict) or set(definition) != required:
+            raise ValueError("Explicit relationship definition required")
+        name = key(definition["technical_key"])
+        cardinality, review, evidence = (definition[x] for x in ("cardinality","review_state","evidence"))
+        if cardinality not in ("unknown","one_to_one","one_to_many","many_to_one","many_to_many"):
+            raise ValueError("Invalid cardinality")
+        if (review not in ("candidate","reviewed") or not isinstance(evidence,str)
+                or len(evidence)>65536 or "\x00" in evidence or (review=="reviewed" and not evidence.strip())):
+            raise ValueError("Invalid review state or evidence")
+        endpoints = []
+        for side in ("left","right"):
+            oid = canonical_uuid(definition[side+"_object_id"])
+            revision = definition[side+"_object_revision"]
+            if type(revision) is not int or revision < 0:
+                raise ValueError("Object revision required")
+            row = conn.execute(
+                """SELECT o.*,n.instance_id,n.layer,n.assignment FROM v3_object o
+                   JOIN v3_namespace n ON n.model_id=o.model_id AND n.id=o.namespace_id
+                   WHERE o.model_id=? AND o.id=? AND n.instance_id=? AND n.layer=?
+                   AND n.assignment='assigned' AND o.kind IN ('table','view')""",
+                (model_id,oid,owner["instance_id"],layer)).fetchone()
+            if row is None:
+                raise StoreError("Endpoint outside assigned owner instance and layer")
+            if row["revision"] != revision:
+                raise StaleRevision("Relationship endpoint object changed")
+            endpoints.append(dict(row))
+        left, right = endpoints
+        if left["id"] == right["id"]:
+            raise ValueError("Self-join aliases are not supported by this foundation")
+        if owner_namespace_id not in (left["namespace_id"],right["namespace_id"]):
+            raise StoreError("Owner must be an endpoint namespace")
+        groups = definition["groups"]
+        if not isinstance(groups,list) or not 1 <= len(groups) <= 32:
+            raise ValueError("Define 1–32 OR groups of AND predicates")
+        operators = {"=":"=", "<>":"<>", "<":">", "<=":">=", ">":"<", ">=":"<="}
+        normalized, seen_groups, planned, total = [], set(), [], 0
+        for group in groups:
+            if not isinstance(group,list) or not 1 <= len(group) <= 64:
+                raise ValueError("Define 1–64 predicates per group")
+            total += len(group)
+            if total > 256:
+                raise ValueError("Maximum 256 predicates")
+            seen, predicates = set(), []
+            for pred in group:
+                if not isinstance(pred,dict) or set(pred) != {
+                        "left_field_id","right_field_id","left_field_revision","right_field_revision","operator"}:
+                    raise ValueError("Explicit field IDs, revisions and comparison required")
+                op = pred["operator"]
+                if not isinstance(op,str) or op not in operators:
+                    raise ValueError("Unsupported comparison")
+                fields = []
+                for side,obj in (("left",left),("right",right)):
+                    fid = canonical_uuid(pred[side+"_field_id"])
+                    rev = pred[side+"_field_revision"]
+                    if type(rev) is not int or rev < 0:
+                        raise ValueError("Field revision required")
+                    row = conn.execute("SELECT * FROM v3_field WHERE model_id=? AND object_id=? AND id=?",
+                                       (model_id,obj["id"],fid)).fetchone()
+                    if row is None:
+                        raise StoreError("Predicate field outside declared endpoint")
+                    if row["revision"] != rev:
+                        raise StaleRevision("Predicate field changed")
+                    fields.append(field_record(row))
+                lf, rf = fields
+                signature = (lf["id"],op,rf["id"]) if left["id"] < right["id"] else (rf["id"],operators[op],lf["id"])
+                if signature in seen:
+                    raise ValueError("Duplicate predicate")
+                seen.add(signature)
+                predicates.append({"left":lf,"operator":op,"right":rf})
+            group_key = tuple(sorted(seen))
+            if group_key in seen_groups:
+                raise ValueError("Duplicate predicate group")
+            seen_groups.add(group_key)
+            normalized.append(group_key)
+            planned.append(predicates)
+        semantic_key = SQLiteMetadataRepository._dictionary_edit_digest(
+            {"objects":sorted((left["id"],right["id"])),"groups":sorted(normalized)})
+        if conn.execute(
+                """SELECT 1 FROM v3_relationship WHERE model_id=? AND owner_namespace_id=?
+                   AND (technical_key=? OR semantic_key=?)""",
+                (model_id,owner_namespace_id,name,semantic_key)).fetchone():
+            raise StoreError("Relationship name or equivalent predicates already exist in owner scope")
+        return {"version":1,"model_id":model_id,"owner":owner,"technical_key":name,
+                "left":left,"right":right,"cardinality":cardinality,"review_state":review,
+                "evidence":evidence,"provenance":"manual","semantic_key":semantic_key,
+                "group_semantics":"OR_of_AND","groups":planned}
+
+    def preview_relationship(self, model_id, layer, owner_namespace_id, definition):
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            plan = self._relationship_plan(conn, model_id, layer, owner_namespace_id, definition)
+        return {"plan":plan,"preview_digest":self._dictionary_edit_digest(plan)}
+
+    def commit_relationship(self, model_id, layer, owner_namespace_id, definition, *, preview_digest, actor):
+        key(actor)
+        if not isinstance(preview_digest,str) or len(preview_digest)!=64:
+            raise ValueError("Preview digest required")
+        with self._connection(read_only=False) as conn:
+            plan = self._relationship_plan(conn, model_id, layer, owner_namespace_id, definition)
+            if self._dictionary_edit_digest(plan) != preview_digest:
+                raise StaleRevision("Relationship differs from reviewed plan")
+            identifier = str(uuid4())
+            if conn.execute("SELECT 1 FROM v3_identity_reservation WHERE target_id=?",(identifier,)).fetchone():
+                raise StoreError("Generated identity collides with reservation")
+            for table in ("v3_model","v3_system","v3_instance","v3_namespace","v3_object",
+                          "v3_field","v3_lineage","v3_relationship"):
+                if conn.execute("SELECT 1 FROM "+table+" WHERE id=?",(identifier,)).fetchone():
+                    raise StoreError("Generated identity collision")
+            record = {"id":identifier,"model_id":model_id,"owner_namespace_id":owner_namespace_id,
+                      "technical_key":plan["technical_key"],"left_object_id":plan["left"]["id"],
+                      "right_object_id":plan["right"]["id"],"left_object_revision":plan["left"]["revision"],
+                      "right_object_revision":plan["right"]["revision"],
+                      **{k:plan[k] for k in ("cardinality","review_state","evidence","provenance","semantic_key")},
+                      "revision":0,"created_at":timestamp()}
+            conn.execute("""INSERT INTO v3_relationship
+                (id,model_id,owner_namespace_id,technical_key,left_object_id,right_object_id,
+                 left_object_revision,right_object_revision,cardinality,review_state,evidence,provenance,
+                 semantic_key,revision,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",tuple(record.values()))
+            for gi, group in enumerate(plan["groups"],1):
+                conn.execute("INSERT INTO v3_predicate_group VALUES (?,?,?)",(model_id,identifier,gi))
+                for pi,pred in enumerate(group,1):
+                    lf,rf = pred["left"],pred["right"]
+                    conn.execute("INSERT INTO v3_predicate VALUES (?,?,?,?,?,?,?,?,?)",
+                                 (model_id,identifier,gi,pi,lf["id"],rf["id"],lf["revision"],rf["revision"],pred["operator"]))
+            self._audit(conn,model_id,"relationship",identifier,"create",actor,None,
+                        {"relationship":record,"plan":plan})
+            return {**record,"groups":plan["groups"],"group_semantics":plan["group_semantics"]}
+
+    @staticmethod
+    def _relationship_record(conn, model_id, relationship_id, layer):
+        row = conn.execute(
+            """SELECT r.*,lo.technical_key AS left_object_name,ro.technical_key AS right_object_name,
+                      lo.revision AS current_left_object_revision,ro.revision AS current_right_object_revision
+               FROM v3_relationship r
+               JOIN v3_namespace n ON n.model_id=r.model_id AND n.id=r.owner_namespace_id
+               JOIN v3_object lo ON lo.model_id=r.model_id AND lo.id=r.left_object_id
+               JOIN v3_object ro ON ro.model_id=r.model_id AND ro.id=r.right_object_id
+               WHERE r.model_id=? AND r.id=? AND n.layer=? AND n.assignment='assigned'""",
+            (model_id,relationship_id,layer)).fetchone()
+        if row is None:
+            return None
+        record = dict(row)
+        groups = []
+        for group in conn.execute("SELECT group_position FROM v3_predicate_group WHERE model_id=? AND relationship_id=? ORDER BY group_position",
+                                  (model_id,relationship_id)):
+            if group["group_position"] != len(groups)+1:
+                raise StoreError("Invalid stored predicate group order")
+            preds = [dict(p) for p in conn.execute(
+                """SELECT p.*,lf.technical_key AS left_field_name,rf.technical_key AS right_field_name,
+                          lf.revision AS current_left_field_revision,rf.revision AS current_right_field_revision
+                   FROM v3_predicate p
+                   JOIN v3_field lf ON lf.model_id=p.model_id AND lf.id=p.left_field_id
+                   JOIN v3_field rf ON rf.model_id=p.model_id AND rf.id=p.right_field_id
+                   WHERE p.model_id=? AND p.relationship_id=? AND p.group_position=?
+                     AND lf.object_id=? AND rf.object_id=?
+                   ORDER BY p.predicate_position""",
+                (model_id,relationship_id,group["group_position"],record["left_object_id"],record["right_object_id"]))]
+            count = conn.execute("SELECT count(*) FROM v3_predicate WHERE model_id=? AND relationship_id=? AND group_position=?",
+                                 (model_id,relationship_id,group["group_position"])).fetchone()[0]
+            if not preds or count!=len(preds) or [p["predicate_position"] for p in preds]!=list(range(1,len(preds)+1)):
+                raise StoreError("Invalid stored predicate endpoints or order")
+            groups.append(preds)
+        if not groups:
+            raise StoreError("Incomplete stored relationship")
+        record["groups"] = groups
+        record["group_semantics"] = "OR_of_AND"
+        record["review_required"] = (
+            record["left_object_revision"] != record["current_left_object_revision"]
+            or record["right_object_revision"] != record["current_right_object_revision"]
+            or any(p["left_field_revision"] != p["current_left_field_revision"]
+                   or p["right_field_revision"] != p["current_right_field_revision"]
+                   for group in groups for p in group))
+        return record
+
+    def get_relationship(self, model_id, layer, relationship_id):
+        model_id, layer, relationship_id = canonical_uuid(model_id), directory_layer(layer), canonical_uuid(relationship_id)
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            return self._relationship_record(conn,model_id,relationship_id,layer)
+
+    def list_relationships(self, model_id, layer, owner_namespace_id, *, after_id=None, limit=50):
+        cursor = directory_page(limit,after_id)
+        with self._connection(read_only=True) as conn:
+            conn.execute("BEGIN")
+            self._relationship_scope(conn,model_id,layer,owner_namespace_id)
+            ids = [row["id"] for row in conn.execute(
+                "SELECT id FROM v3_relationship WHERE model_id=? AND owner_namespace_id=? AND id>? ORDER BY id LIMIT ?",
+                (model_id,owner_namespace_id,cursor,limit))]
+            return [self._relationship_record(conn,model_id,identifier,layer) for identifier in ids]
