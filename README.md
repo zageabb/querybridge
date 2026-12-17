@@ -779,3 +779,8 @@ The isolated Databricks Designer supports warehouse-to-warehouse projections usi
 
 
 Choose Multiple upstream objects in the isolated Databricks Designer to assemble a mixed source/warehouse selection and map fields from several objects. No joins are inferred; see the derived projection guide.
+
+
+## V3 Relationship Designer — isolated API development
+
+The synthetic acceptance host also exposes `/design/relationships/api/session` and the protected source/warehouse relationship API. Editor and viewer use its existing temporary synthetic credentials; preview/commit requires editor permission and the QB-18 CSRF token. The API supports grouped manual predicates and explicit inherited, overridden or excluded decisions; it does not execute SQL or alter physical databases. See [QB-18 API contract](docs/screens/QB-18.md) and [browser acceptance guide](docs/V3_SOURCE_BROWSER_ACCEPTANCE.md). The graphical Relationship Designer and production registration are not available yet. Do not expose this disposable host through UDA or use real metadata.

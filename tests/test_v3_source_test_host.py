@@ -92,3 +92,33 @@ def test_cli_requires_confirmation_and_rejects_bind_or_store_arguments():
         with pytest.raises(SystemExit) as exc:
             main(args)
         assert exc.value.code == 2
+
+
+def test_relationship_api_test_host_scope_csrf_and_prefix():
+    from v3_relationship_routes import BASE as relationship_base
+
+    with synthetic_host() as (app, passwords, fixture):
+        editor, viewer = app.test_client(), app.test_client()
+        e = headers("editor", passwords["editor"])
+        v = headers("viewer", passwords["viewer"])
+        session_path = relationship_base + "/session"
+        assert editor.get(session_path).status_code == 401
+        assert editor.get(session_path, headers={"X-Remote-User": "editor"}).status_code == 401
+        assert editor.get(session_path, headers=e,
+                          environ_overrides={"REMOTE_ADDR": "192.0.2.1"}).status_code == 403
+        session = editor.get(session_path, headers=e).json
+        assert session["can_write_policy"] is True
+        qb13_token = editor.get(BASE + "/api/session", headers=e).json["csrf_token"]
+        assert qb13_token != session["csrf_token"]
+        path = relationship_base + "/source/relationships/preview"
+        assert editor.post(path, headers={**e, "X-CSRF-Token": qb13_token}, json={}).status_code == 403
+        assert viewer.post(path, headers={**v, "X-CSRF-Token": session["csrf_token"]},
+                           json={}).status_code == 403
+        assert viewer.get(session_path, headers=v).json["csrf_token"] is None
+        prefix = "/apps/querybridge"
+        mounted = editor.get(session_path, headers=e, environ_overrides={"SCRIPT_NAME": prefix})
+        assert mounted.json["api_base"] == prefix + relationship_base
+        detail = relationship_base + "/source/objects/"
+        assert editor.get(detail + fixture["orders"], headers=e).status_code == 200
+        assert editor.get(detail + fixture["foreign"], headers=e).status_code == 404
+        assert editor.get(detail + fixture["warehouse"], headers=e).status_code == 404

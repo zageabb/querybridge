@@ -17,6 +17,7 @@ from werkzeug.serving import make_server
 from v3_metadata import SQLiteMetadataRepository
 from v3_source_routes import source_manager_blueprint
 from v3_databricks_routes import databricks_designer_blueprint
+from v3_relationship_routes import relationship_designer_blueprint
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 5186
@@ -109,6 +110,8 @@ def synthetic_host():
             repo, model_id=model, identity=identity, authorize=authorize))
         app.register_blueprint(databricks_designer_blueprint(
             repo, model_id=model, identity=identity, authorize=authorize))
+        app.register_blueprint(relationship_designer_blueprint(
+            repo, model_id=model, identity=identity, authorize=authorize))
         yield app, passwords, {
             "model": model, "orders": orders.id, "amount": fields[1].id,
             "warehouse": hidden.id, "warehouse_namespace": warehouse,
@@ -133,6 +136,7 @@ def main(argv=None):
             print("SYNTHETIC QB-13 TEST ONLY — no live database or UDA registration", flush=True)
             print(f"Open http://127.0.0.1:{args.port}{BASE}", flush=True)
             print(f"Databricks Designer: http://127.0.0.1:{args.port}/design/databricks", flush=True)
+            print(f"Relationship API session: http://127.0.0.1:{args.port}/design/relationships/api/session", flush=True)
             print("Temporary credentials (do not paste into logs or chat):", flush=True)
             for role, password in passwords.items():
                 print(f"  {role}: {password}", flush=True)
